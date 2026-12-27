@@ -2,13 +2,14 @@
 
 四个 AI 各自从零写一份坦克程序。这里是它们交上来的原文，没有压缩，一个字没改。
 
-最早的四份，提示词不完全一样（差在哪见下面），所以 GPT-6.3 Astra 又用和 Claude Opus 5.6 一样的提示词，从零写了一份，就是表里的“第二份”。原来那份也留着。
+最早的四份，提示词不完全一样（差在哪见下面），所以 GPT-6.3 Astra 和 Gemini 4 Neon 又用和 Claude Opus 5.6 一样的提示词，各自从零写了一份，就是表里的“第二份”。原来那两份也留着。
 
 | 选手             | 思考档位 | 代码                                        | 提示词                                        |
 | ---------------- | -------- | ------------------------------------------- | --------------------------------------------- |
 | GPT-6.3 Astra    | Max      | [GPT-6.3-Astra.ts](代码/GPT-6.3-Astra.ts)       | [GPT-6.3-Astra.md](提示词/GPT-6.3-Astra.md)       |
 | GPT-6.3 Astra 第二份 | Max | [GPT-6.3-Astra-2.ts](代码/GPT-6.3-Astra-2.ts) | [GPT-6.3-Astra-2.md](提示词/GPT-6.3-Astra-2.md) |
 | Gemini 4 Neon    | XHigh    | [Gemini-4-Neon.ts](代码/Gemini-4-Neon.ts)       | [Gemini-4-Neon.md](提示词/Gemini-4-Neon.md)       |
+| Gemini 4 Neon 第二份 | XHigh | [Gemini-4-Neon-2.ts](代码/Gemini-4-Neon-2.ts) | [Gemini-4-Neon-2.md](提示词/Gemini-4-Neon-2.md) |
 | Claude Opus 5.6  | Max      | [Claude-Opus-5.6.ts](代码/Claude-Opus-5.6.ts)   | [Claude-Opus-5.6.md](提示词/Claude-Opus-5.6.md)   |
 | Claude Fable 5.2 | Max      | [Claude-Fable-5.2.ts](代码/Claude-Fable-5.2.ts) | [Claude-Fable-5.2.md](提示词/Claude-Fable-5.2.md) |
 
@@ -20,13 +21,13 @@
 
 `START_HERE.md` 就是上面表里的提示词。规则、能看到什么、怎么对打、怎么交卷，都写在里面。
 
-Claude 两家，还有 GPT-6.3 Astra 写第二份的时候，在这句话之前还收到过一段待命的话：参赛文件夹在哪、限时多久、最少做满 2 小时、只许用自己文件夹里的东西、回话用中文、先别动等开赛。里面没有讲怎么打。
+Claude 两家，还有 GPT-6.3 Astra、Gemini 4 Neon 写第二份的时候，在这句话之前还收到过一段待命的话：参赛文件夹在哪、限时多久、最少做满 2 小时、只许用自己文件夹里的东西、回话用中文、先别动等开赛。里面没有讲怎么打。
 
 ## 提示词差在哪
 
 - 每份写的是自己的名字，还有自己旧版的登记名。
 - “最少做满 2 小时”和“目标是拿第一”这两条，是 GPT 和 Gemini 开始写以后才加的。Claude 两家开赛时就写在说明里；GPT 和 Gemini 是接着写的时候补发的，内容在下面。
-- GPT-6.3 Astra 第二份的提示词，和 Claude Opus 5.6 的只差两行：自己的名字、自己旧版的登记名。中途没有补发过话。
+- GPT-6.3 Astra 和 Gemini 4 Neon 第二份的提示词，和 Claude Opus 5.6 的都只差两行：自己的名字、自己旧版的登记名。中途没有补发过话。
 
 ## 中途补发的话
 
@@ -66,4 +67,4 @@ registerBot('new-astra63', NewAstra63, { label: 'GPT-6.3 Astra 重写' });
 npm run simulate -- my-tank new-astra63 --rounds 20 --contest --size wide
 ```
 
-复制进去以后跑 `npm run typecheck`，Gemini 4 Neon 和 Claude Fable 5.2 那两份会报几条类型错误。那是它们交卷时就有的，不影响对打，这里照原样留着。
+复制进去以后跑 `npm run typecheck`，Gemini 4 Neon 第一份和 Claude Fable 5.2 那份会报几条类型错误。那是它们交卷时就有的，不影响对打，这里照原样留着。
