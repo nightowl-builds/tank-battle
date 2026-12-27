@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node"]
+  },
+  "include": ["scripts/**/*.ts", "tests/**/*.ts", "vite.config.ts"],
+  "exclude": [
+    "tests/fixtures/browser.ts",
+    "tests/fixtures/bot.worker.ts",
+    "tests/fixtures/simulation-browser.ts"
+  ]
+}

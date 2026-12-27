@@ -1,0 +1,30 @@
+/* 不要右边的“接下来”栏，战场放到最大：宽 1888、高 944。 */
+.fight-next {
+  display: none !important;
+}
+
+.fight-top {
+  top: 0;
+}
+
+.fight-arena {
+  top: 120px;
+  width: 1888px;
+  height: 944px;
+}
+
+/* 选人页“新版 / 旧版”的小箭头（stream/lineup.ts 的 REWRITES）：手机上整页缩到三分之一多，
+   箭头只剩 26×10 像素，手指点偏一点就点到卡片、把车放上场了。小屏幕、触摸屏上把能点的范围放大（样子不变），
+   打开的单子也大一号。电脑上不变。 */
+@media (pointer: coarse), (max-height: 600px) {
+  .version-pick::after {
+    position: absolute;
+    inset: -18px -8px -18px -34px;
+    content: '';
+  }
+
+  .version-menu button {
+    padding: 16px 40px;
+    font-size: 30px;
+  }
+}

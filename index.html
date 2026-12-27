@@ -1,0 +1,91 @@
+<!doctype html>
+<!-- 坦克大战 -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>坦克大战</title>
+  </head>
+  <body>
+    <div class="stage" id="stage">
+      <section class="scene pick" id="pick" aria-label="选人">
+        <header class="pick-head">
+          <div class="pick-titles">
+            <p class="kicker">坦克大战 · 自选对战</p>
+            <h1 id="pick-title">一打一</h1>
+          </div>
+          <nav class="pick-modes" id="modes" aria-label="赛制"></nav>
+        </header>
+        <div class="pick-sides" id="sides"></div>
+        <div class="pick-pool" id="pool"></div>
+        <footer class="pick-foot">
+          <div class="pick-lengths" id="lengths" role="group" aria-label="打几局"></div>
+          <p class="pick-note" id="pick-note" role="status"></p>
+          <button class="ghost-button" id="random" type="button">随机补满</button>
+          <button class="ghost-button" id="clear" type="button">清空</button>
+          <button class="ghost-button" id="night" type="button">今晚总榜</button>
+          <button class="go-button" id="go" type="button">开打</button>
+        </footer>
+        <div class="keys-panel" id="keys-panel" role="dialog" aria-label="改按键" hidden></div>
+      </section>
+
+      <section class="scene fight" id="fight" aria-label="对战" hidden>
+        <header class="fight-top">
+          <div class="fight-mode">
+            <b id="fight-mode"></b>
+            <span id="fight-round"></span>
+            <em id="fight-status" role="status"></em>
+          </div>
+          <div class="fight-score" id="fight-score"></div>
+          <div class="fight-clock">
+            <em id="fight-speed" hidden></em>
+            <span id="fight-clock"></span>
+          </div>
+          <div class="fight-roster" id="fight-roster"></div>
+        </header>
+        <div class="fight-arena">
+          <canvas id="arena" aria-label="对战画面"></canvas>
+          <div class="fight-tools">
+            <button class="ghost-button" id="overtime" type="button">加时 10 秒（T）</button>
+            <div class="speed-buttons" id="speeds" role="group" aria-label="倍速"></div>
+          </div>
+          <ol class="fight-feed" id="feed"></ol>
+          <div class="fight-banner" id="banner" hidden></div>
+          <div class="fight-paused" id="paused" hidden>暂停</div>
+          <div class="fight-buttons">
+            <button class="ghost-button" id="pause" type="button">暂停</button>
+            <button class="ghost-button" id="stop" type="button">打完这局停</button>
+          </div>
+        </div>
+        <aside class="fight-next" id="next" aria-label="接下来">
+          <h2>接下来</h2>
+          <ol id="next-list"></ol>
+          <textarea
+            id="next-edit"
+            spellcheck="false"
+            aria-label="接下来谁打谁，一行一场"
+            hidden
+          ></textarea>
+        </aside>
+      </section>
+
+      <section class="scene table" id="table" aria-label="战绩表" hidden>
+        <p class="kicker" id="table-kicker"></p>
+        <h1 id="table-title"></h1>
+        <nav class="table-tabs" id="table-tabs" aria-label="今晚的榜" hidden></nav>
+        <div class="table-sides" id="table-sides"></div>
+        <div class="table-head" id="table-head"></div>
+        <div class="table-rows" id="table-rows"></div>
+        <p class="table-note" id="table-note"></p>
+        <footer class="table-foot">
+          <button class="go-button" id="again" type="button">接着打这组（回车）</button>
+          <button class="ghost-button" id="repick" type="button">换人再打（Esc）</button>
+          <button class="ghost-button" id="toggle-night" type="button">今晚总榜（N）</button>
+          <button class="ghost-button" id="fresh" type="button" hidden>清零，新开一场</button>
+        </footer>
+      </section>
+      <p class="toast" id="toast" role="status" hidden></p>
+    </div>
+    <script type="module" src="./src/page/entry.ts"></script>
+  </body>
+</html>

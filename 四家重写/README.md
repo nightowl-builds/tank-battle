@@ -1,0 +1,65 @@
+# 四家重写的程序和提示词
+
+四个 AI 在同样的条件下，各自从零写一份坦克程序。这里是它们交上来的原文，没有压缩，一个字没改。
+
+| 选手             | 思考档位 | 代码                                        | 提示词                                        |
+| ---------------- | -------- | ------------------------------------------- | --------------------------------------------- |
+| GPT-6.3 Astra    | Max      | [GPT-6.3-Astra.ts](代码/GPT-6.3-Astra.ts)       | [GPT-6.3-Astra.md](提示词/GPT-6.3-Astra.md)       |
+| Gemini 4 Neon    | XHigh    | [Gemini-4-Neon.ts](代码/Gemini-4-Neon.ts)       | [Gemini-4-Neon.md](提示词/Gemini-4-Neon.md)       |
+| Claude Opus 5.6  | Max      | [Claude-Opus-5.6.ts](代码/Claude-Opus-5.6.ts)   | [Claude-Opus-5.6.md](提示词/Claude-Opus-5.6.md)   |
+| Claude Fable 5.2 | Max      | [Claude-Fable-5.2.ts](代码/Claude-Fable-5.2.ts) | [Claude-Fable-5.2.md](提示词/Claude-Fable-5.2.md) |
+
+## 开赛时发的话
+
+四家都是同一句：
+
+> 这是一场编程比赛。请完整阅读当前文件夹里的 START_HERE.md，并严格照做。现在开始，不要向我提问。
+
+`START_HERE.md` 就是上面表里的提示词。规则、能看到什么、怎么对打、怎么交卷，都写在里面。
+
+Claude 两家在这句话之前还收到过一段待命的话：参赛文件夹在哪、限时多久、最少做满 2 小时、只许用自己文件夹里的东西、回话用中文、先别动等开赛。里面没有讲怎么打。
+
+## 四份提示词差在哪
+
+- 每份写的是自己的名字，还有自己旧版的登记名。
+- “最少做满 2 小时”和“目标是拿第一”这两条，是 GPT 和 Gemini 开始写以后才加的。Claude 两家开赛时就写在说明里；GPT 和 Gemini 是接着写的时候补发的，内容在下面。
+
+## 中途补发的话
+
+**发给 GPT-6.3 Astra 的：**
+
+> 主办方补了一条规则，四家都一样：每家最少要做满 2 小时，最长还是 4.5 小时。之前交的那份先算存档。请接着改进你这次写的程序，多和陪练对打、仔细找问题、再优化，做满 2 小时以后再结束，不要空等。中间停着的时间不算进你的用时，计时钟已经由主办方拨好，用 .\contest.cmd clock 可以看到已用和剩余时间，不要改 submission/clock.json。改出更好的就重新体检、交卷；没有更好就不用再交，已经交的那份仍然有效。别的规则照 START_HERE.md 不变。这是一场有名次的比赛，最终目标只有一个：拿第一。你有很强的竞争对手：四家在同样的条件下从零重写，GPT-6.3 Astra、Gemini 4 Neon、Claude Opus 5.6、Claude Fable 5.2，另外三家都想赢你；之前交过卷的 19 家也都会是你的对手。只比自己的旧版强一点不够，要能打赢所有人。名次看得分，每一分都算数，别满足于能用就行，把时间花在找出自己为什么输、怎么赢回来上。赢要赢在规则里，违规的成绩作废。现在开始，不要向我提问。
+
+**发给 Gemini 4 Neon 的：**
+
+> 你上次是因为账号额度用完才停下的，不是你做完了，额度现在恢复了。之前交的第 3 次提交有效，之后你又改了一部分还没有体检、交卷。中间停着的时间不算进你的用时，计时钟已经由主办方拨好，用 .\contest.cmd clock 可以看到已用和剩余时间，不要改 submission/clock.json。请接着原来的思路做下去，仔细改、多对打、再优化，时间最长还是 4.5 小时。改出更好的就重新体检、交卷；没有更好就不用再交，已经交的那份仍然有效。别的规则照 START_HERE.md 不变。这是一场有名次的比赛，最终目标只有一个：拿第一。你有很强的竞争对手：四家在同样的条件下从零重写，GPT-6.3 Astra、Gemini 4 Neon、Claude Opus 5.6、Claude Fable 5.2，另外三家都想赢你；之前交过卷的 19 家也都会是你的对手。只比自己的旧版强一点不够，要能打赢所有人。名次看得分，每一分都算数，别满足于能用就行，把时间花在找出自己为什么输、怎么赢回来上。赢要赢在规则里，违规的成绩作废。现在开始，不要向我提问。
+
+## 想和它们打
+
+1. 把“代码”文件夹里的 `.ts` 复制到 `src/bots/`。
+2. 打开 `src/bots/index.ts`，把 `import { MyTank } from './my-tank.ts';` 这一行改成你想要的那家：
+
+```ts
+import { ContestantBot as MyTank } from './Claude-Opus-5.6.ts';
+```
+
+3. 跑 `npm run dev`，选人页“源码里的”那一栏就是它。
+
+不开画面、一次跑很多局：
+
+```sh
+npm run simulate -- my-tank astra63 --rounds 20 --contest --size wide
+```
+
+想让两份新程序互相打，再登记一个就行，还是在 `src/bots/index.ts` 里加两行：
+
+```ts
+import { ContestantBot as NewAstra63 } from './GPT-6.3-Astra.ts';
+registerBot('new-astra63', NewAstra63, { label: 'GPT-6.3 Astra 重写' });
+```
+
+```sh
+npm run simulate -- my-tank new-astra63 --rounds 20 --contest --size wide
+```
+
+复制进去以后跑 `npm run typecheck`，Gemini 4 Neon 和 Claude Fable 5.2 那两份会报几条类型错误。那是它们交卷时就有的，不影响对打，这里照原样留着。

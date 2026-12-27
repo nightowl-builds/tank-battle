@@ -1,0 +1,25 @@
+{
+  "name": "tank-battle",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "坦克大战",
+  "engines": {
+    "node": "^22.13.0 || >=24.0.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "simulate": "tsx scripts/simulate.ts",
+    "test": "tsx --test tests/*.test.ts",
+    "typecheck": "tsc --project tsconfig.json && tsc --project tsconfig.node.json && tsc --project tsconfig.worker.json"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "vite": "8.3.5"
+  }
+}
