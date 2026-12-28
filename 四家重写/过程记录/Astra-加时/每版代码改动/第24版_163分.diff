@@ -1,0 +1,474 @@
+--- 第23版
++++ 第24版
+@@ -353,14 +353,10 @@
+   private pressure = 0;
+   private rescue = false;
+   private aim: Aim = {angle: 0, score: 0, range: 0, until: -1};
+-  private screen=Array.from({length:11},()=>new Slice());
+-  private weights=new Float64Array(21);
+-  private hits=new Float64Array(21);
+-  private closeTarget?:Target;
+-  private lockX = new Float64Array(441);
+-  private lockY = new Float64Array(441);
+-  private lockC = new Float64Array(441);
+-  private lockS = new Float64Array(441);
++  private lockX = new Float64Array(256);
++  private lockY = new Float64Array(256);
++  private lockC = new Float64Array(256);
++  private lockS = new Float64Array(256);
+   private paths=[Array.from({length:400},makeWay),Array.from({length:400},makeWay)];
+   private picks=Array.from({length:24},makeWay);
+   private work:Way[]=[];
+@@ -381,6 +377,9 @@
+   private density = 0;
+   private retreatUntil = 0;
+   private escape = 0;
++  private coverCell=-1;
++  private coverTill=0;
++  private covered=false;
+   private homeX = 0;
+   private homeY = 0;
+   private homeTime = 0;
+@@ -483,7 +482,44 @@
+         this.targetItem = true;
+       }
+     }
+-    if (!this.targetItem && enemy && enemy.path <= 5 && (bad && !strong || me.power === 'mine' ||
++    // 队友没到或敌人迎面追击时，找有侧向出口的墙角，一边撤一边反弹射击。
++    const chase=enemy && this.moving>43 && abs(wrap(enemy.a+PI-enemy.t.angle))<1.38;
++    this.covered=false;
++    const seekCover=!strong && enemy && !this.targetItem && !this.help && !late &&
++      !enemy.t.camo && (enemy.ready<.41 || enemy.t.ammo>=2) && (
++      enemy.path<5 || enemy.los && enemy.d<312 || chase && enemy.path<=6);
++    if(seekCover && enemy && (enemy.d>78 || enemy.t.shield) &&
++        (enemy.path>=3 || chase || this.exposure>0 || group>1 || me.ammo<3)) {
++      if(this.coverTill<=this.t || this.coverCell<0 || ds[this.coverCell]>6 || this.coverCell===start) {
++        let best=-1e6;
++        const ex=enemy.t.x,ey=enemy.t.y;
++        const from=m.distances(at(enemy.t));
++        for(let i=0;i<200;i++){
++          const k=ds[i],path=from[i], degree=m.links[i].length;
++          if(k<1 || k>5 || path<3 || path>9 || degree<2)continue;
++          const x=cx(i),y=cy(i),d=sqrt(sq(ex-x)+sq(ey-y));
++          if(d<112)continue;
++          const blocked=!m.clear(ex,ey,x,y,9);
++          const edge=min(x,1280-x,y,640-y);
++          const avoiding=group>1||bad||chase;
++          let benefit=(blocked?33:0)+this.access[i]*2-10.4*k-abs(path-(avoiding?6:4))*7
++            -abs(d-(avoiding?266:207))*.13-min(88,abs(x-640)*.06+abs(y-320)*.1)
++            -max(0,126-edge)*.34+(this.coverCell===i?18:0);
++          for (const q of this.foes) if(q!==enemy && !q.t.camo) {
++            const v=m.distances(at(q.t))[i];
++            if(v<6)benefit-=10*(6-v);
++          }
++          if (support)benefit-=support[i]*3;
++          if (benefit>best) {best=benefit;this.coverCell=i;}
++        }
++        this.coverTill=this.t+.36;
++      }
++      if(this.coverCell>=0 && this.coverCell!==start) {
++        this.covered=true;
++        dest={x:cx(this.coverCell),y:cy(this.coverCell)};
++      }
++    } else this.coverTill=0;
++    if (!this.covered && !this.targetItem && enemy && enemy.path <= 5 && (bad && !strong || me.power === 'mine' ||
+         !this.help && group>1 && !strong && this.friends.length===1 && buddy && ds[at(buddy)]>4 ||
+         group > 1 && !strong && this.foes.length > 1 && this.friends.length === 0)) {
+       let top = -999;
+@@ -523,7 +559,7 @@
+     }
+     this.gx = wx;
+     this.gy = wy;
+-    this.goalWeight = this.targetItem ? 1.55 : 1.1;
++    this.goalWeight = this.targetItem ? 1.67 : this.covered ? 1.26:1.1;
+     this.initialD = sqrt(sq(this.gx-me.x)+sq(this.gy-me.y));
+     this.turnWeight=0;
+     this.centerWeight=this.targetItem ? 0.08:.42;
+@@ -537,29 +573,22 @@
+       this.turnWeight=direct ? .71 : enemy.path<=4 ? .41 : enemy.path<=6 ? .14 : .03;
+       if (this.targetItem && enemy.d>124) this.turnWeight*=.15;
+       if (me.cooldown>.16 && enemy.d<223 && !strong) this.turnWeight*=.33;
++      if(this.covered) this.spacing=bad?245:chase?207:158;
+       if (combat) {
+         const foeTurn=abs(wrap(enemy.a+PI-enemy.t.angle)), myTurn=abs(wrap(me.angle-enemy.a));
+         const duel=this.foes.length===1;
+-        // 趁对方掉头、空膛或倒车的时间追击。两边都能立即开火时，
+-        // 把相遇位置留在有转向空间的地方，不要一直把对手放在视野边缘。
+-        const stocked=me.ammo>=2 || me.powerShots>0 || this.t>69.7;
+-        const lag=max(me.cooldown,myTurn/3.9);
+-        const hostile=max(enemy.ready,foeTurn/3.9);
+-        const advantage=hostile-lag;
+-        const winning=advantage>.19 && enemy.d<211 || foeTurn>1.65 || enemy.t.power==='mine';
+-        const clean=outnumbered<1 && this.exposure<2 && !bad && stocked;
+-        this.assault=power ? 2.2 : strong ? 1.65 :
+-          clean && winning && myTurn<1.38 && !enemy.t.camo ? 1.27 : 0;
++        const winning=enemy.ready>.32 && me.cooldown<.12 && enemy.d<119 ||
++          foeTurn>1.65 && enemy.ready<1 || enemy.t.power==='mine';
++        this.assault=power ? 2.2 : strong ? 1.5 : bad || me.ammo<3 ? 0 :
++          winning && myTurn<1.38 && outnumbered<1 ? 1.32 : 0;
+         if (this.assault) {
+-          this.spacing=power?42:77;
+-          this.goalWeight=power?1.86:1.42;
++          this.spacing=power?42:85;
++          this.goalWeight=power?1.55:1.04;
+         } else if (enemy.los) {
+-          const close=clean && advantage>-.13 && myTurn<1.07;
+-          this.spacing=bad?228:!stocked?191:close?115:duel?145:156;
+-          if (!close && this.moving>53) this.spacing+=16;
+-          if (late && !bad) this.spacing-=21;
+-          this.goalWeight=clamp((enemy.d-this.spacing)/52,-.65,close?1.63:1.12);
+-        } else this.goalWeight=clamp(.65+(enemy.path-3)*.25,.4,1.3);
++          this.spacing=bad?245:this.help?146:duel?169:175;
++          if(this.moving>53 && !this.help) this.spacing+=21;
++          this.goalWeight=clamp((enemy.d-this.spacing)/65,-.42,.83);
++        } else this.goalWeight=clamp(.34+(enemy.path-3)*.22,.28,1.15);
+       }
+     }
+     if (this.help && combat && !this.assault) this.goalWeight*=1.19;
+@@ -615,10 +644,6 @@
+         bounced++;
+       }
+       if (bounced > 18) break;
+-      if (this.closeTarget && k<=20 && k%2===0 && (bounced || b.owner!==this.closeTarget.t.id)) {
+-        const target=this.closeTarget.t;
+-        if(sq(target.x-x)+sq(target.y-y)<sq(32+108*t)) this.screen[k/2].add(x,y,0);
+-      }
+       if (t < inv || t > auto || (own && !bounced)) continue;
+       if (k>=17 && k%4===1 && x>1 && y>1 && x<1279 && y<639) {
+         const col=clamp(x/32-.5,0,38.999), row=clamp(y/32-.5,0,18.999);
+@@ -652,13 +677,6 @@
+     this.crossfire.length=0;
+     this.sensedFrag=undefined;
+     for (const z of this.hazards) z.n = 0;
+-    for (const z of this.screen) z.n=0;
+-    this.closeTarget=undefined;
+-    if(this.me.cooldown<.19) for(const q of this.foes) {
+-      if (!q.los || q.d>142 || q.t.camo || guard(q.t)>.18) continue;
+-      const prev=this.closeTarget;
+-      if (!prev || q.d+18*abs(wrap(this.me.angle-q.a))<prev.d+18*abs(wrap(this.me.angle-prev.a))) this.closeTarget=q;
+-    }
+     this.frag = undefined;
+     this.chase=undefined;
+     this.heat.fill(0);
+@@ -789,7 +807,7 @@
+           const direct=h===0;
+           const slip=abs(u*q.s-v*q.c);
+           if (e < w && e0 < w) value += 7;
+-          if (direct && total>135 && time>.54) value*=.69;
++          if (direct && total>82 && time>.54) value*=.87;
+           if (total<150 && slip<.35 && e<10) value+=10;
+           const density=clamp(1-e0/98,0,1);
+           cross+=density*min(1,length/73)*max(0,1-total*.00068)*(t.camo ? 0.32:1)*12;
+@@ -812,127 +830,77 @@
+     return top+min(cross,beam?16:42)-penalty;
+   }
+ 
+-  // 给目标试开几条路线。正在场上的炮弹会封住其中一部分，
+-  // 所以两发之间可以互相补位。每次采样间隔八个物理帧。
+-  private escapes(q:Target) {
+-    const t=q.t,m=this.m;
+-    const sign=(t.vx*q.c+t.vy*q.s)/108;
+-    let mass=0;
+-    for(let j=0;j<21;j++) {
+-      let x=t.x,y=t.y,a=t.angle;
+-      const d=j<9?(j/3|0)-1:j%2===0?-1:1;
+-      const s=j<9?j%3-1:j%4<2?-1:1;
+-      let w=(j<9?1:.63)*(d===0?.85:s===0?1.62:1)*(1+d*sign*.4);
+-      const until=clamp(Math.round((q.d-34)/9.333),4,17);
+-      let risk=0;
+-      for(let k=1;k<=21;k++) {
+-        const run=(j>=13&&j<17&&k<4?0:d)*7.2;
+-        const turn=.26*(j>=17&&k<5||j>=9&&j<13&&k>5?0:s);
+-        if((t.charging?.left||0)<k/15) {
+-          x+=run*cos(a+.56*turn);
+-          y+=run*sin(a+.56*turn);
+-          a+=turn;
+-          const depth=m.overlap(x,y,cos(a),sin(a));
+-          if(depth>0) {x+=m.nx*depth; y+=m.ny*depth;}
+-        }
+-        const idx=j*21+k-1;
+-        this.lockX[idx]=x;this.lockY[idx]=y;
+-        this.lockC[idx]=cos(a);this.lockS[idx]=sin(a);
+-        if(k>until||k>10) continue;
+-        const z=this.screen[k];
+-        for(let l=0;l<z.n;l++) {
+-          const X=z.x[l]-x, Y=z.y[l]-y;
+-          if (X*X+Y*Y<sq(25)) {
+-            const gap=this.shellGap(X*this.lockC[idx]+Y*this.lockS[idx],Y*this.lockC[idx]-X*this.lockS[idx]);
+-            risk=max(risk,(1-.049*k)*clamp(1.03-gap*.13,0,1));
+-          }
+-        }
+-      }
+-      w*=max(.11,1-risk*1.16);
+-      this.weights[j]=w;
+-      mass+=w;
+-    }
+-    return mass;
+-  }
+-
+-  private capture(q:Target,a:number,offset:number,delay:number) {
+-    const m=this.m, me=this.me, c=cos(a),s=sin(a);
+-    if(m.ray(me.x,me.y,c,s,28.25)<28.25) return -1;
+-    let x=me.x+c*27.75,y=me.y+s*27.75,u=cos(a+offset),v=sin(a+offset);
+-    const step=(me.power==='homing'?161:140)/15;
+-    let segment=0,bounces=0,nx=0,ny=0;
+-    this.hits.fill(0);
+-    for(let k=0;k<21-delay;k++) {
+-      let left=step;
+-      while(left>0) {
+-        if(segment<=0) {
+-          segment=m.ray(x,y,u,v,235);
+-          nx=m.nx;ny=m.ny;
+-        }
+-        if(segment>left) {
+-          x+=u*left;y+=v*left;segment-=left;break;
+-        }
+-        x+=u*segment+nx*.02; y+=v*segment+ny*.02;
+-        const dot=2*(u*nx+v*ny);
+-        u-=dot*nx;v-=dot*ny;
+-        left-=segment;segment=0;
+-        if(++bounces>5)break;
+-      }
+-      if(bounces>5)break;
+-      if(bounces && sq(x-me.x)+sq(y-me.y)<sq(25) && k<9 && q.d>72 && guard(me)<.8) return -1;
+-      if(sq(q.t.x-x)+sq(q.t.y-y)>sq(31+7.3*(k+delay+1)))continue;
+-      for(let j=0;j<21;j++){
+-        const i=j*21+k+delay;
+-        const dx=x-this.lockX[i],dy=y-this.lockY[i];
+-        if(dx*dx+dy*dy>sq(32))continue;
+-        const X=dx*this.lockC[i]+dy*this.lockS[i],Y=dy*this.lockC[i]-dx*this.lockS[i];
+-        const e=this.shellGap(X,Y);
+-        const value=(.8*clamp((3.45-e)*.151,0,1)+.2*clamp(1-e*.065,0,1))*(1-k*.023);
+-        if(value>this.hits[j]) this.hits[j]=value;
+-      }
+-    }
+-    let sum=0;
+-    for(let j=0;j<21;j++)sum+=this.hits[j]*this.weights[j];
+-    return sum;
+-  }
+-
++  // Inside two cells, score how many of the target's immediate escapes fail.
++  // Stop, drive and reverse each give a different set of possible silhouettes.
+   private lock(q: Target) {
+-    const me=this.me;
++    const me=this.me, t=q.t, m=this.m;
+     const scatter=me.power==='scatter';
+     const offset=scatter && me.ammo===1 ? -.17 : 0;
+     const direct=q.a-offset;
+     const turn=wrap(direct-me.angle);
+-    this.pressure=q.d<91 ? 2.85 : 1.8;
+-    this.barrel=direct;
+-    if(abs(turn)>.62 || !this.armed || performance.now()>this.stop-1.34) return true;
+-    const mass=this.escapes(q);
+-    const adj=clamp(turn,-.0325,.0325);
+-    const now=me.angle+adj;
+-    const test=(a:number)=>{
+-      const dt=abs(wrap(a-me.angle));
+-      const delay=clamp(Math.round((dt-.0325)*15/3.9),0,4);
+-      return this.capture(q,a,offset,delay)*100/mass/(1+.53*dt)-.6*dt;
++    if (abs(turn)>.43 || !this.armed || performance.now()>this.stop-1.05) {
++      this.pressure=q.d<91 ? 2.8 : 1.65;
++      this.barrel=direct;
++      return true;
++    }
++    const step=.05;
++    for (let j=0;j<9;j++) {
++      const steer=j%3-1, drive=(j/3|0)-1;
++      let x=t.x,y=t.y,a=t.angle;
++      for (let k=0;k<21;k++) {
++        const d=drive*5.4, r=steer*.195;
++        if ((t.charging?.left||0)<=k*step) {
++          x+=cos(a+r*.58)*d; y+=sin(a+r*.58)*d; a+=r;
++          const depth=m.overlap(x,y,cos(a),sin(a));
++          if (depth>0) {x+=m.nx*depth;y+=m.ny*depth;}
++        }
++        const i=j*21+k;
++        this.lockX[i]=x; this.lockY[i]=y;this.lockC[i]=cos(a);this.lockS[i]=sin(a);
++      }
++    }
++    const score=(a:number)=>{
++      const mx=me.x+27.75*cos(a),my=me.y+27.75*sin(a);
++      const u=cos(a+offset),v=sin(a+offset);
++      if (m.ray(me.x,me.y,cos(a),sin(a),28.3)<28.3) return -1;
++      const length=m.ray(mx,my,u,v,155);
++      if (length<q.d-51) return -1;
++      let sum=0;
++      const ds=me.power==='homing'?8.05:7;
++      for (let j=0;j<9;j++) {
++        let best=0;
++        for (let k=0;k<21;k++) {
++          const i=j*21+k;
++          const l=min(length,(k+1)*ds);
++          const dx=mx+l*u-this.lockX[i],dy=my+l*v-this.lockY[i];
++          if (dx*dx+dy*dy<sq(28)) {
++            const X=dx*this.lockC[i]+dy*this.lockS[i],Y=abs(dx*this.lockS[i]-dy*this.lockC[i]);
++            const edge=min(max(abs(X+.5)-17,Y-15.9),max(abs(X-12)-15,Y-5));
++            best=max(best,clamp((2-edge)*.23,0,1.29)*(1-.017*k));
++            if (best>1.17) break;
++          }
++          if (l===length) break;
++        }
++        sum+=best*(j===4?1.6:j===1||j===7?1.24:1);
++      }
++      return sum-6*abs(wrap(a-direct));
+     };
+-    let best=test(now),angle=now;
+-    let fireScore=best;
+-    const sample=[0,-.055,.055,-.112,.112,-.174,.174,-.239,.239,-.33,.33,-.46,.46,-.64,.64];
+-    for(let i=0;i<sample.length;i++) {
+-      if((i%4)===0 && performance.now()>this.stop-1.07)break;
+-      const a=direct+sample[i];
+-      const score=test(a);
+-      if(score>best) {best=score;angle=a;}
+-    }
+-    if(best<4) return false;
++    let best=-99,angle=direct;
++    for (let i=-3;i<=3;i++) {
++      const a=direct+i*.049;
++      const v=score(a);
++      if(v>best) {best=v;angle=a;}
++    }
++    if (best<.12) return false;
+     this.pressure=2.6;
+     this.barrel=angle;
+-    this.aim={angle,range:q.d-27.75,score:62+best,until:this.t+.075};
+-    const delta=clamp(wrap(angle-me.angle),-.0325,.0325);
+-    if(abs(delta-adj)>.0001)fireScore=test(me.angle+delta);
+-    if (fireScore<best*.9 && fireScore<81) return true;
+-    if (me.camo && q.d>66 && fireScore<83 && me.camo.left>.33) return true;
+-    if (q.ready>.14 && q.d>71 && this.assault>0 && fireScore<65 && !scatter && me.power!=='rapid') return true;
+-    if (fireScore<31 && me.ammo<3 && this.t<69 && !me.power) return true;
+-    this.desired=delta/.0325;
++    this.aim={angle,range:q.d-27.75,score:86+best*6,until:this.t+.075};
++    const adj=clamp(wrap(angle-me.angle),-.0325,.0325);
++    const now=score(me.angle+adj);
++    if (now<best*.88 && now<10.3) return true;
++    if (me.camo && q.d>72 && now<9.5 && me.camo.left>.33) return true;
++    if (q.ready>.19 && q.d>74 && this.assault>0 && now<7.6 && !scatter && me.power!=='rapid') return true;
++    if (now<2.8 && me.ammo<3 && this.t<69 && !me.power) return true;
++    this.desired=adj/.0325;
+     this.fire=true;
+     this.nextScan=this.t+.21;
+     return true;
+@@ -959,17 +927,21 @@
+         !this.friends.some(q=>dist(me,q)<87);
+       return;
+     }
+-    const q=this.closeTarget;
++    let q:Target|undefined;
++    for(const foe of this.foes) {
++      if(!foe.los || foe.d>120 || foe.t.camo || guard(foe.t)>.18)continue;
++      if(!q||foe.d+16*abs(wrap(me.angle-foe.a))<q.d+16*abs(wrap(me.angle-q.a)))q=foe;
++    }
+     if (q && this.nearest>0 && me.cooldown<.19 && (me.ammo||me.powerShots) &&
+         me.power!=='rail' && me.power!=='laser' && this.lock(q)) return;
+     if (me.cooldown>.32 || (!me.ammo&&!me.powerShots&&t<69.8&&me.ammoProgress<.72)) return;
+     const beam=me.power==='laser'||me.power==='rail';
+     const scatter=me.power==='scatter';
+     const home=me.power==='homing';
+-    const urgent=this.nearest<134 && this.active;
++    const urgent=this.nearest<134;
+     const need = beam ? 48 : (me.camo?.left||0)>.4 ? 82 :
+       (me.ammo<=2 && t<69 && !me.powerShots ? (me.ammo===1?110:88) :
+-       me.ammo<=4 && t<59 && !me.powerShots ? 69 : this.t<45 ? 49 : 39);
++       me.ammo<=4 && t<59 && !me.powerShots ? 64 : this.t<45 ? 44 : 33);
+     const prev=this.aim;
+     if (t>=this.nextScan || prev.until<t || urgent) {
+       let best=-1e6, aim=me.angle, score=0, range=0;
+@@ -1010,11 +982,12 @@
+       this.nextScan=t+(urgent ? 0.03:this.nearest>380 ? 0.16:.083);
+     }
+     const a=wrap(this.aim.angle-me.angle);
+-    const backwards=this.exposure>0 && !beam && !home && abs(wrap(this.aim.angle-this.face))>1.3;
++    const backwards=this.active && this.exposure>0 && !beam && !home && abs(wrap(this.aim.angle-this.face))>1.3;
+     if (this.aim.score>need*.8 && !backwards) {
+       this.barrel=this.aim.angle;
+       this.pressure=clamp(this.aim.score/55,.45,2) * (beam ? 2 : 1);
+       if (this.targetItem && !urgent) this.pressure*=.13;
++      if (this.covered && this.exposure>0 && this.nearest>121) this.pressure*=.67;
+       if (this.aim.range>270 && !beam) this.pressure*=.58;
+       if (abs(a)>1.65 && !beam && !urgent) this.pressure*=.25;
+     }
+@@ -1030,10 +1003,8 @@
+     const fast=rate>120 || urgent && rate>88;
+     const matched=abs(a)<.043 || rate>this.aim.score*(this.nearest<140 ? 0.80:.68);
+     if (rate<need || !(matched||fast)) return;
+-    if (this.exposure>0 && !beam && !home && abs(wrap(angle-this.face))>1.32 && rate<99) return;
++    if (this.active && this.exposure>0 && !beam && !home && abs(wrap(angle-this.face))>1.32 && rate<100) return;
+     if (q && q.d<90 && abs(wrap(angle-q.a))>.12 && !beam && !home && !scatter) return;
+-    if (this.assault>0 && this.nearest>121 && this.nearest<205 && this.moving<35 &&
+-        rate<92 && !beam && !home && me.power!=='rapid' && !scatter) return;
+     if (this.targetItem && rate<83 && this.nearest>165 && !beam && !home) return;
+     if (!beam && !home && rate<82 && this.aim.range>340 && me.ammo<6 && t<55) return;
+     if (!beam && !home && rate<108) {
+@@ -1277,19 +1248,23 @@
+       if (protectedNow) {
+         if (exposed) pose+=.4*D;
+       } else {
++        if(this.covered && D<205 && q.los && inFront>5 && !survive && lethal) {
++          const covered=!m.clear(q.t.x,q.t.y,x,y,8);
++          if(!covered) {
++            p+=max(0,198-D)*.14;
++            pose+=max(0,210-D)*.3;
++          }
++        }
+         const facing=clamp(.65+inFront/max(5,D)*.6,.15,1);
+-        const factor=(survive ? 0.29:1)*(lethal?1:.36)*(exposed?1:.44)*(this.assault>0 ? 0.29:1);
+-        const close=max(0,(them?218:129)-D);
++        const factor=(survive ? 0.29:1)*(lethal?1:.36)*(exposed?1:.44)*(this.assault>0 ? 0.5:1);
++        const close=max(0,(them?218:158)-D);
+         p+=close*(.11+.18*facing)*factor;
+         if (inFront>5) {
+           const gun=max(0,1-side/(50+D*.19));
+-          p+=factor*gun*max(0,(177-D)*.15);
+-          if (D<108 && side<42) {
+-            const headOn = 1 - min(1,side/42);
+-            p+=sq(108-D)*.073*factor*(.44+.56*headOn);
+-          }
++          p+=factor*gun*max(0,(194-D)*.19);
++          if (D<117 && side<45) p+=sq(117-D)*.05*factor;
+           if (exposed && !survive && lethal && D<156 && side<48 &&
+-              (this.me.cooldown>.19 || ownFront>1.45 || this.me.ammo<1)) {
++              (this.me.cooldown>.14 || ownFront>1.3 || this.me.ammo<1)) {
+             p+=max(0,156-D)*.46*(1-side/48);
+             pose+=sq(max(0,1.35-ownFront))*15;
+           }
+@@ -1307,7 +1282,7 @@
+         if (exposed) {
+           pose+=.86*max(0,this.spacing-D);
+           if (D>this.spacing+40 && !this.fire) pose+=.18*(D-this.spacing);
+-          if (this.assault) p+=.31*max(0,D-48)*this.assault;
++          if (this.assault && D<114) p+=.56*max(0,D-48)*this.assault;
+         }
+       }
+       cost+=p*decay;
+@@ -1401,9 +1376,8 @@
+           if (h>0) {
+             const z=clamp((x-sx)*u+(y-sy)*v,0,len);
+             const d2=sq(x-sx-z*u)+sq(y-sy-z*v);
+-            if (h===1 && !scatter && this.nearest<82 &&
+-                this.foes.some(q=>q.d<82 && run>q.d-33 && q.los && abs(wrap(q.a-a))<.116 &&
+-                  !q.t.camo && guard(q.t)<.3 && !kitGuard(q.t))) break;
++            if (run>30 && h===1 && !scatter && this.nearest<65 &&
++                this.foes.some(q=>q.d<65 && q.los && abs(wrap(q.a-a))<.095 && !q.t.camo)) break;
+             if (d2<sq(39) && run+z<104) return false;
+             if (d2<sq(40) && run+z<194 && this.aim.range>55) return false;
+             if (d2<sq(67) && run+z<215 && this.aim.range>125 && this.density>1) return false;
+@@ -1430,7 +1404,7 @@
+       hu:(this.chase?.vx||0)/161,hv:(this.chase?.vy||0)/161};
+     const near=this.danger===2, combat=this.nearest<200;
+     const layers=near ? 11 : this.danger ? 9 : combat ? 4 : 3;
+-    const width=near ? (this.earliest<14?19:13) : this.danger ? 9 : 5;
++    const width=near ? (this.earliest<12?17:12) : this.danger ? 8 : 5;
+     let start=0;
+     const beam=this.keep, choices=this.picks;
+     beam.length=0;beam.push(root);
+@@ -1536,7 +1510,7 @@
+ 
+   override decide(ctx: PlayerContext): Decision {
+     const start=performance.now();
+-    this.stop=start+2.55;
++    this.stop=start+2.34;
+     const o=ctx.observe(), me=o.self;
+     this.obs=o; this.me=me; this.t=o.match.elapsed;
+     if (!this.m) {

@@ -1,0 +1,612 @@
+--- 第1版
++++ 第2版
+@@ -322,6 +322,102 @@
+   }
+   return false;
+ }
++let hitX = 0,
++  hitY = 0;
++/** 哪些部位顶着墙：1 左履带 2 右履带 4 炮管或车身。顺便记下履带顶着的那一点。 */
++function contactParts(x: number, y: number, c: number, s: number): number {
++  let i = (x / CELL) | 0,
++    j = (y / CELL) | 0;
++  let u = x - i * CELL,
++    v = y - j * CELL,
++    sx = 1,
++    sy = 1;
++  if (u > 32) (u = CELL - u), (c = -c), i++, (sx = -1);
++  if (v > 32) (v = CELL - v), (s = -s), j++, (sy = -1);
++  const e = NODE[j * NC + i];
++  if (e === 0) return 0;
++  const ownH = sx < 0 ? e & 8 : e & 2,
++    ownV = sy < 0 ? e & 1 : e & 4,
++    outH = sx < 0 ? e & 2 : e & 8,
++    outV = sy < 0 ? e & 4 : e & 1;
++  const flip = sx * sy; // 镜像一次，左右就对调
++  const ox = i * CELL,
++    oy = j * CELL;
++  let mask = 0;
++  const kx = -(u * c + v * s),
++    ky = u * s - v * c;
++  // 炮管
++  for (let q = -1; q <= 1; q += 2) {
++    const tx = u + 23.7 * c - 1.7 * q * s,
++      ty = v + 23.7 * s + 1.7 * q * c;
++    if ((ownH && tx >= 0 && ty < 4.3) || (ownV && ty >= 0 && tx < 4.3)) mask |= 4;
++    if ((outH && tx < 0 && ty < 4.3 && ty > -4.3) || (outV && ty < 0 && tx < 4.3 && tx > -4.3)) mask |= 4;
++  }
++  let ax = kx < 1.3 ? 1.3 - kx : kx > 23.7 ? kx - 23.7 : 0,
++    ay = Math.abs(ky) > 1.7 ? Math.abs(ky) - 1.7 : 0;
++  if (ax * ax + ay * ay < 18.49) mask |= 4;
++  ax = Math.abs(kx) > 10 ? Math.abs(kx) - 10 : 0;
++  ay = Math.abs(ky) > 6 ? Math.abs(ky) - 6 : 0;
++  if (ax * ax + ay * ay < 36) mask |= 4;
++  if (mask) return mask;
++  // 履带
++  for (let q = -1; q <= 1; q += 2) {
++    const bit = q * flip < 0 ? 1 : 2;
++    let deep = 0;
++    for (let g = 0; g < 2; g++) {
++      const l = g ? -14 : 13;
++      const tx = u + l * c - 12 * q * s,
++        ty = v + l * s + 12 * q * c;
++      if (ownH && tx >= 0 && 5 - ty > deep) (deep = 5 - ty), (hitX = ox + sx * tx), (hitY = oy + sy * 3);
++      if (ownV && ty >= 0 && 5 - tx > deep) (deep = 5 - tx), (hitX = ox + sx * 3), (hitY = oy + sy * ty);
++      if (outH && tx < 0 && 5 - Math.abs(ty) > deep) (deep = 5 - Math.abs(ty)), (hitX = ox + sx * tx), (hitY = oy + sy * (ty < 0 ? -3 : 3));
++      if (outV && ty < 0 && 5 - Math.abs(tx) > deep) (deep = 5 - Math.abs(tx)), (hitX = ox + sx * (tx < 0 ? -3 : 3)), (hitY = oy + sy * ty);
++    }
++    const qx = clamp(kx, -14, 13),
++      qy = q > 0 ? clamp(ky, 9, 12) : clamp(ky, -12, -9);
++    const dx = qx - kx,
++      dy = qy - ky;
++    const d = Math.hypot(dx, dy);
++    if (d > 1e-6 && 5 - d > deep) {
++      deep = 5 - d;
++      const wx = ((dx * c - dy * s) / d) * 3,
++        wy = ((dx * s + dy * c) / d) * 3;
++      hitX = ox + sx * wx;
++      hitY = oy + sy * wy;
++    }
++    if (deep > 0) mask |= bit;
++  }
++  return mask;
++}
++/** 只有一侧履带顶墙时，另一侧还在走，车会绕着顶住的那一点拧过去。 */
++function pivot(bx: number, by: number, travel: number): boolean {
++  const mask = contactParts(bx, by, pc, ps);
++  if (mask !== 1 && mask !== 2) return false;
++  const turn = ((mask === 1 ? -1 : 1) * travel) / 21;
++  const c = Math.cos(turn),
++    s = Math.sin(turn);
++  const rx = px - hitX,
++    ry = py - hitY;
++  const nx = hitX + rx * c - ry * s,
++    ny = hitY + rx * s + ry * c;
++  const nc = pc * c - ps * s,
++    ns = ps * c + pc * s;
++  if (!blocked(nx, ny, nc, ns)) {
++    px = nx;
++    py = ny;
++    pc = nc;
++    ps = ns;
++    return true;
++  }
++  const kx = px,
++    ky = py;
++  px = nx;
++  py = ny;
++  if (pushOut(nc, ns, 1.1)) return true;
++  px = kx;
++  py = ky;
++  return false;
++}
+ function halfStep(steer: number, thr: number): void {
+   if (steer !== 0) {
+     const a = steer * TURN * 2,
+@@ -340,7 +436,7 @@
+     if (!blocked(px + mx, py + my, pc, ps)) {
+       px += mx;
+       py += my;
+-    } else {
++    } else if (!pivot(px + mx, py + my, MOVE * 2 * thr)) {
+       if (!blocked(px + mx, py, pc, ps)) px += mx;
+       if (!blocked(px, py + my, pc, ps)) py += my;
+     }
+@@ -684,9 +780,34 @@
+   private goalWeight = 0;
+   private seq = 1;
+   private lastTick = 0;
++  private homers: Homer[] = [];
++  private frags: { x: number; y: number; id: number; to: number; line: number }[] = [];
++  private myFrag = -1;
+ 
+   constructor() {
+     super(CONTEST_PROFILE);
++    this.warmUp();
++  }
++
++  /** 每局都是新开的线程，代码是“冷”的，头几次决策会慢好几倍。开打前先拿假局面跑热。 */
++  private warmUp(): void {
++    if (warmed) return;
++    warmed = true;
++    const begun = performance.now();
++    try {
++      for (let round = 0; round < 40 && performance.now() - begun < 260; round++) {
++        const world = fakeWorld(round);
++        this.maze = new Maze(world.map);
++        setMaze(this.maze);
++        for (let i = 0; i < 6 && performance.now() - begun < 260; i++) this.think(world, performance.now(), 4);
++      }
++    } catch {
++      // 预热出什么事都不影响正式比赛
++    }
++    this.maze = null;
++    this.hasKeep = false;
++    this.targetId = -1;
++    this.lastTick = 0;
+   }
+ 
+   // 自己的随机数，和引擎无关，够散就行。
+@@ -702,15 +823,7 @@
+       this.maze = new Maze(o.map);
+       this.seq = (o.self.id * 7919 + o.map.cells.length * 104729 + Math.floor(o.random() * 1e9)) | 0;
+     }
+-    const z = this.maze;
+-    CELLS = z.cell;
+-    NODE = z.node;
+-    DIST = z.dist;
+-    NEXT = z.next;
+-    COLS = z.cols;
+-    ROWS = z.rows;
+-    NC = z.cols + 1;
+-    NN = z.n;
++    setMaze(this.maze);
+     const elapsedTicks = this.lastTick ? context.tick - this.lastTick : 0;
+     this.lastTick = context.tick;
+     return this.think(o, begun, elapsedTicks);
+@@ -724,6 +837,10 @@
+     if (me.charging) return { segments: [{ ticks: Math.max(1, Math.ceil(me.charging.left * 120 - 1e-6)) }] };
+ 
+     this.loadBullets(o);
++    this.beams = [];
++    for (const t of o.tanks)
++      if (t.alive && t.charging && t.id !== me.id)
++        this.beams.push({ step: Math.max(1, Math.ceil(t.charging.left / SDT)), path: t.charging.path as { x: number; y: number }[], radius: t.charging.radius ?? 2.7, from: 0 });
+     this.loadFoes(o, myCell);
+     this.selectBullets(me.x, me.y, me.id, me.magnet ?? 0);
+     this.loadThreats(o);
+@@ -732,7 +849,9 @@
+     const cool = Math.max(0, Math.ceil(me.cooldown * 120 - 1e-6));
+     const armed = me.powerShots > 0 || me.ammo > 0;
+     const infinite = o.match.elapsed >= 70;
+-    const shots = armed && this.foes.some((f) => !f.friend) ? this.scanShots(o, c0, s0, cool, infinite) : [];
++    const rivals = this.foes.some((f) => !f.friend);
++    const boom = this.myFrag >= 0 && rivals;
++    const shots = armed && rivals && !boom ? this.scanShots(o, cool, infinite) : [];
+ 
+     // ── 逐条推演自己的开法 ──
+     let best = -1e9,
+@@ -755,7 +874,8 @@
+     };
+     // 第一步就能打的枪：按开头的转向和油门分别算好。
+     const quick = new Float64Array(9);
+-    if (armed && cool <= TICKS && !me.charging) this.quickShots(o, c0, s0, quick, infinite);
++    if (boom && cool <= TICKS) quick.fill(Math.max(0, this.burstValue(o)));
++    else if (armed && rivals && cool <= TICKS) this.quickShots(o, c0, s0, quick, infinite);
+ 
+     let plan = 0;
+     const quickOf = (p: number) => {
+@@ -859,6 +979,10 @@
+   // ───────────── 读入 ─────────────
+   private loadBullets(o: BotContext): void {
+     NB = 0;
++    this.homers = [];
++    this.frags = [];
++    this.myFrag = -1;
++    const me = o.self;
+     const add = (x: number, y: number, vx: number, vy: number, speed: number, seconds: number, owner: number, fresh: boolean, grace: number, kind: number, t0: number) => {
+       if (NB >= MAXB) return;
+       const horizon = Math.min(seconds, K * SDT);
+@@ -895,9 +1019,47 @@
+         add(x, y, vx, vy, speed, left, b.held, true, DEFENCES.magnet.grace, 0, 0);
+         continue;
+       }
++      if (b.kind === 'homing') {
++        // 追着谁：离它最近的、主人的敌人（迷彩中的不算）
++        const team = o.tanks[b.owner]?.team;
++        let prey = -1,
++          best = 1e9;
++        for (const t of o.tanks) {
++          if (!t.alive || t.id === b.owner || t.team === team || (t.camo && t.id !== me.id) || (t.id === me.id && me.camo)) continue;
++          const d = Math.hypot(t.x - x, t.y - y);
++          if (d < best) (best = d), (prey = t.id);
++        }
++        const homer: Homer = { x, y, ux: vx / speed, uy: vy / speed, age: b.age, life: left, speed };
++        if (prey === me.id) this.homers.push(homer);
++        else if (prey >= 0 && NB < MAXB) {
++          const t = o.tanks[prey];
++          const base = NB * W;
++          BX[base] = x;
++          BY[base] = y;
++          let last = K;
++          for (let k = 1; k <= K; k++) {
++            if (homer.life <= 0) {
++              last = k - 1;
++              break;
++            }
++            flyHomer(homer, t.x, t.y);
++            BX[base + k] = homer.x;
++            BY[base + k] = homer.y;
++          }
++          B_FROM[NB] = 0;
++          B_OWN[NB] = b.bounces === 0 ? 24 : 0;
++          B_TO[NB] = last;
++          B_OWNER[NB] = b.owner;
++          B_KIND[NB] = 1;
++          NB++;
++        } else add(x, y, vx, vy, speed, left, b.owner, b.bounces === 0, b.grace ?? 0, 0, 0);
++        continue;
++      }
+       if (b.kind === 'frag') {
+         const fuse = b.fuse ?? 0;
++        if (b.owner === me.id) this.myFrag = o.bullets.indexOf(b);
+         add(x, y, vx, vy, speed, Math.min(left, fuse), b.owner, b.bounces === 0, b.grace ?? 0, 2, 0);
++        if (b.owner !== me.id && o.tanks[b.owner]?.alive && o.tanks[b.owner].team !== me.team) this.frags.push({ x, y, id: b.owner, to: B_TO[NB - 1], line: NB - 1 });
+         // 到点炸开的碎片
+         if (fuse < K * SDT - 0.2) {
+           trace(x, y, vx / speed, vy / speed, speed * fuse, 60);
+@@ -912,7 +1074,7 @@
+         }
+         continue;
+       }
+-      add(x, y, vx, vy, speed, left, b.owner, b.bounces === 0, b.grace ?? 0, b.kind === 'homing' ? 1 : 0, 0);
++      add(x, y, vx, vy, speed, left, b.owner, b.bounces === 0, b.grace ?? 0, b.kind === 'shard' ? 3 : 0, 0);
+     }
+   }
+   private addLate(x: number, y: number, ux: number, uy: number, speed: number, life: number, delay: number, owner: number): void {
+@@ -1388,6 +1550,39 @@
+     this.planNear = near;
+     // 站进敌人枪口的风险
+     let risk = 0;
++    // 追着我的追踪弹：它跟着我这条开法拐弯
++    for (let q = 0; q < this.homers.length; q++) {
++      const from = this.homers[q];
++      const h: Homer = { x: from.x, y: from.y, ux: from.ux, uy: from.uy, age: from.age, life: from.life, speed: from.speed };
++      const until = Math.min(dead, K);
++      for (let k = 1; k <= until && h.life > 0; k++) {
++        const i = at + k;
++        const hx = h.x,
++          hy = h.y;
++        flyHomer(h, PX[i], PY[i]);
++        if (k <= aegis || k <= immune) continue;
++        const dx = h.x - PX[i],
++          dy = h.y - PY[i];
++        if (dx * dx + dy * dy > 1600) continue;
++        if (touches(dx, dy, PC[i], PS[i], 1.2) || touches((h.x + hx) * 0.5 - (PX[i] + PX[i - 1]) * 0.5, (h.y + hy) * 0.5 - (PY[i] + PY[i - 1]) * 0.5, PC[i], PS[i], 1.2)) {
++          dead = k;
++          break;
++        }
++      }
++    }
++    // 敌人的破片弹随时可能在身边炸开
++    for (let q = 0; q < this.frags.length; q++) {
++      const g = this.frags[q];
++      const until = Math.min(dead, g.to, K);
++      for (let k = Math.max(2, aegis, immune); k <= until; k += 3) {
++        const dx = BX[g.line * W + k] - PX[at + k],
++          dy = BY[g.line * W + k] - PY[at + k];
++        const d = Math.hypot(dx, dy);
++        if (d > 150) continue;
++        if (DIST[cellOf(PX[at + k], PY[at + k]) * NN + cellOf(BX[g.line * W + k], BY[g.line * W + k])] > 2) continue;
++        risk = Math.max(risk, 0.45 * Math.min(1, 60 / Math.max(d, 1)) * (1 - k / 110));
++      }
++    }
+     const until = Math.min(dead, 42);
+     for (let v = 0; v < NV; v++) {
+       const from = V_FROM[v],
+@@ -1411,6 +1606,30 @@
+     this.planRisk = risk;
+     return dead;
+   }
++  /** 现在引爆自己的破片弹值多少。 */
++  private burstValue(o: BotContext): number {
++    const b = o.bullets[this.myFrag];
++    const me = o.self;
++    const { shards, shardSpeed, shardLife } = WEAPONS.frag;
++    stamp++;
++    let harm = 0;
++    const x = b.x + (b.vx * TICKS) / 120,
++      y = b.y + (b.vy * TICKS) / 120;
++    for (let i = 0; i < shards; i++) {
++      const a = (i / shards) * Math.PI * 2;
++      const ux = Math.cos(a),
++        uy = Math.sin(a);
++      trace(x, y, ux, uy, shardSpeed * shardLife, 8);
++      for (let q = 0; q < TN; q++) {
++        const t = clamp((me.x - TX[q]) * UX[q] + (me.y - TY[q]) * UY[q], 0, TS[q + 1] - TS[q]);
++        if (Math.hypot(TX[q] + UX[q] * t - me.x, TY[q] + UY[q] * t - me.y) < 20) harm = me.aegis ? 0 : 1.5;
++      }
++      const last = sampleInto(SX, SY, 0, shardSpeed, TICKS, 0);
++      for (let e = 0; e < this.foes.length; e++) this.sweepFoe(e, SX, SY, 0, 2, last, true);
++    }
++    const value = this.worthOfMarks() - harm;
++    return value > 0.16 ? value : 0;
++  }
+   private beams: { step: number; path: { x: number; y: number }[]; radius: number; from: number }[] = [];
+ 
+   private judge(plan: number, dead: number, o: BotContext): number {
+@@ -1470,42 +1689,114 @@
+     }
+     return total;
+   }
+-  /** 自己这一枪弹回来打不打得到自己。 */
+-  private selfHarm(x: number, y: number): number {
++  /** 自己这一枪弹回来打不打得到自己（车停在原地、朝 angle）。半秒内弹回来的躲不掉，绝不开。 */
++  private selfHarm(x: number, y: number, angle: number): number {
+     if (TN < 2) return 0;
+-    let harm = 0;
++    const c = Math.cos(angle),
++      s = Math.sin(angle);
+     for (let i = 1; i < TN; i++) {
+-      const s = TS[i];
+-      if (s > 260) break;
+-      const len = TS[i + 1] - s;
+-      const t = clamp((x - TX[i]) * UX[i] + (y - TY[i]) * UY[i], 0, len);
+-      const d = Math.hypot(TX[i] + UX[i] * t - x, TY[i] + UY[i] * t - y);
+-      if (d < 21) harm = Math.max(harm, s + t < 110 ? 0.6 : s + t < 190 ? 0.16 : 0.05);
+-    }
+-    return harm;
++      const from = TS[i];
++      if (from > MUZZLE + 240) break;
++      const to = Math.min(TS[i + 1], MUZZLE + 240);
++      const ax = TX[i] - x,
++        ay = TY[i] - y;
++      const len = to - from;
++      if (!segmentTouches(ax, ay, ax + UX[i] * len, ay + UY[i] * len, 4.6, c, s)) continue;
++      const t = clamp(-(ax * UX[i] + ay * UY[i]), 0, len);
++      const when = (from + t - MUZZLE) / SHELL_SPEED;
++      return when < 0.55 ? 4 : when < 0.9 ? 0.4 : 0.08;
++    }
++    return 0;
++  }
++  /** 激光、电磁炮：光路上在那一刻压住多少种躲法。 */
++  private beamGain(o: BotContext, x: number, y: number, angle: number, t0: number, rail: boolean): number {
++    const me = o.self;
++    const k = Math.min(K, Math.ceil((t0 + (rail ? WEAPONS.rail.windup : WEAPONS.laser.windup) * 120) / TICKS));
++    const c = Math.cos(angle),
++      s = Math.sin(angle);
++    const radius = rail ? WEAPONS.rail.radius : 2.7;
++    const path: { x: number; y: number }[] = [];
++    if (rail) {
++      path.push({ x: x + c * MUZZLE, y: y + s * MUZZLE }, { x: x + c * 1500, y: y + s * 1500 });
++    } else {
++      trace(x, y, c, s, MUZZLE + WEAPONS.laser.range, WEAPONS.laser.bounces);
++      if (TN > 1 && TS[1] < MUZZLE) return -1;
++      path.push({ x: x + c * MUZZLE, y: y + s * MUZZLE });
++      for (let i = 1; i < TN; i++) path.push({ x: TX[i], y: TY[i] });
++      const e = TN - 1,
++        d = TS[TN] - TS[e];
++      path.push({ x: TX[e] + UX[e] * d, y: TY[e] + UY[e] * d });
++      if (beamTouches(path, 5, 1, x, y, c, s)) return -1;
++    }
++    let total = 0;
++    for (let e = 0; e < this.foes.length; e++) {
++      const f = this.foes[e];
++      if (f.aegis > k * SDT) continue;
++      const n = E_N[e];
++      let hit = 0;
++      for (let r = 0; r < n; r++) {
++        const i = (e * M + r) * W + k;
++        if (beamTouches(path, radius, 0, EX[i], EY[i], EC[i], ES[i])) hit++;
++      }
++      const h = hit / Math.max(1, n);
++      total += h * h * f.worth * (f.friend ? 1.3 : 1);
++    }
++    void me;
++    return total;
+   }
+   /** 从 (x,y) 朝 angle 开一枪值多少（不减弹药价）。 */
+-  private valueOf(o: BotContext, x: number, y: number, angle: number, t0: number): number {
+-    const power = o.self.power;
++  private gainOf(o: BotContext, x: number, y: number, angle: number, t0: number): number {
++    const power = o.self.powerShots > 0 || o.self.power === 'rapid' || o.self.power === 'scatter' ? o.self.power : null;
++    if (power === 'laser' || power === 'rail') return this.beamGain(o, x, y, angle, t0, power === 'rail');
++    if (power === 'mine') {
++      // 往身后丢一颗：附近有敌人、又不挡自己的路就丢
++      const close = this.foes.some((f) => !f.friend && f.path < 420);
++      return close ? 0.2 : 0.13;
++    }
++    if (power === 'homing') {
++      trace(x, y, Math.cos(angle), Math.sin(angle), MUZZLE + 190, 6);
++      if (TN > 1 && TS[1] < MUZZLE + 45) return -1;
++      const prey = this.foes.filter((f) => !f.friend && !f.camo).sort((a, b) => a.path - b.path)[0];
++      if (!prey || prey.path > 720 || prey.path < 60) return 0;
++      const harm = this.selfHarm(x, y, angle);
++      // 直飞 0.9 秒后离目标的路程越近越好
++      const e = TN - 1,
++        d = TS[TN] - TS[e];
++      const left = pathLength(TX[e] + UX[e] * d, TY[e] + UY[e] * d, prey.cell, prey.x, prey.y);
++      return 0.55 - left / 1600 - harm;
++    }
+     stamp++;
+     let harm = 0;
+     if (power === 'scatter') {
+       for (const off of [-0.17, 0, 0.17]) {
+         trace(x, y, Math.cos(angle + off), Math.sin(angle + off), MUZZLE + 330, 6);
+         if (TN > 1 && TS[1] < MUZZLE) return -1;
+-        harm = Math.max(harm, this.selfHarm(x, y));
++        harm = Math.max(harm, this.selfHarm(x, y, angle));
+         this.markPath(t0, SHELL_SPEED);
+       }
+     } else {
+       trace(x, y, Math.cos(angle), Math.sin(angle), MUZZLE + 330, 6);
+       if (TN > 1 && TS[1] < MUZZLE) return -1;
+-      harm = this.selfHarm(x, y);
++      harm = this.selfHarm(x, y, angle);
++      if (power === 'frag') {
++        // 能飞到敌人身边再炸就值
++        let close = 1e9;
++        for (const f of this.foes) {
++          if (f.friend) continue;
++          for (let i = 0; i < TN; i++) {
++            if (TS[i] > 380) break;
++            const t = clamp((f.x - TX[i]) * UX[i] + (f.y - TY[i]) * UY[i], 0, TS[i + 1] - TS[i]);
++            close = Math.min(close, Math.hypot(TX[i] + UX[i] * t - f.x, TY[i] + UY[i] * t - f.y));
++          }
++        }
++        harm -= close < 30 ? 0.35 : close < 75 ? 0.22 : 0;
++      }
+       this.markPath(t0, SHELL_SPEED);
+     }
+     return this.worthOfMarks() - harm;
+   }
+ 
+-  private scanShots(o: BotContext, c0: number, s0: number, cool: number, infinite: boolean): Shot[] {
++  private scanShots(o: BotContext, cool: number, infinite: boolean): Shot[] {
+     const me = o.self;
+     const price = this.ammoPrice(o, infinite);
+     const found: Shot[] = [];
+@@ -1513,7 +1804,7 @@
+       const turn = Math.abs(wrap(angle - me.angle)) / TURN;
+       const ticks = Math.max(1, Math.ceil(turn - 1e-6), cool);
+       if (ticks > 110) return;
+-      const value = this.valueOf(o, me.x, me.y, angle, ticks) - price;
++      const value = this.gainOf(o, me.x, me.y, angle, ticks) - price;
+       if (value > 0) found.push({ angle: wrap(angle), ticks, value });
+     };
+     const N = 72;
+@@ -1544,8 +1835,6 @@
+       out.push(s);
+       if (out.length >= 5) break;
+     }
+-    void c0;
+-    void s0;
+     return out;
+   }
+   private quickShots(o: BotContext, c0: number, s0: number, out: Float64Array, infinite: boolean): void {
+@@ -1558,7 +1847,7 @@
+         pc = c0;
+         ps = s0;
+         advance(a, b);
+-        const value = this.valueOf(o, px, py, Math.atan2(ps, pc), TICKS) - price;
++        const value = this.gainOf(o, px, py, Math.atan2(ps, pc), TICKS) - price;
+         out[(a + 1) * 3 + b + 1] = value > 0 ? value : 0;
+       }
+   }
+@@ -1566,3 +1855,116 @@
+ const SX = new Float32Array(W),
+   SY = new Float32Array(W);
+ 
++/** 追踪弹往前飞一步（4 帧），追着 (tx,ty)。 */
++interface Homer {
++  x: number;
++  y: number;
++  ux: number;
++  uy: number;
++  age: number;
++  life: number;
++  speed: number;
++}
++function flyHomer(h: Homer, tx: number, ty: number): void {
++  h.age += SDT;
++  h.life -= SDT;
++  if (h.age >= WEAPONS.homing.delay) {
++    const from = cellOf(h.x, h.y),
++      to = cellOf(tx, ty);
++    let wx = tx,
++      wy = ty;
++    if (DIST[to * NN + from] >= 2) {
++      const n = NEXT[to * NN + from];
++      wx = ((n % COLS) + 0.5) * CELL;
++      wy = (((n / COLS) | 0) + 0.5) * CELL;
++    }
++    const dx = wx - h.x,
++      dy = wy - h.y;
++    const err = Math.atan2(h.ux * dy - h.uy * dx, h.ux * dx + h.uy * dy);
++    const lim = WEAPONS.homing.turn * SDT;
++    const a = clamp(err, -lim, lim);
++    const c = Math.cos(a),
++      s = Math.sin(a);
++    const ux = h.ux * c - h.uy * s;
++    h.uy = h.uy * c + h.ux * s;
++    h.ux = ux;
++  }
++  const len = h.speed * SDT;
++  trace(h.x, h.y, h.ux, h.uy, len, 6);
++  const e = TN - 1,
++    d = TS[TN] - TS[e];
++  h.x = TX[e] + UX[e] * d;
++  h.y = TY[e] + UY[e] * d;
++  h.ux = UX[e];
++  h.uy = UY[e];
++}
++
++// ───────────────────────── 预热用的假局面 ─────────────────────────
++let warmed = false;
++function fakeWorld(round: number): BotContext {
++  let v = 77 + round * 131;
++  const rnd = () => {
++    v = (Math.imul(v, 1103515245) + 12345) & 0x7fffffff;
++    return v / 0x7fffffff;
++  };
++  const cols = 20,
++    rows = 10;
++  const cells = Array.from({ length: cols * rows }, (_, id) => {
++    const x = id % cols,
++      y = Math.floor(id / cols);
++    return { id, x, y, walls: [y === 0, x === cols - 1, y === rows - 1, x === 0] as [boolean, boolean, boolean, boolean] };
++  });
++  for (const c of cells) {
++    if (c.x < cols - 1 && rnd() < 0.36) c.walls[1] = cells[c.id + 1].walls[3] = true;
++    if (c.y < rows - 1 && rnd() < 0.36) c.walls[2] = cells[c.id + cols].walls[0] = true;
++  }
++  const at = () => (Math.floor(rnd() * 6) + 0.5) * CELL;
++  const tanks = Array.from({ length: 6 }, (_, id) => ({
++    id,
++    team: id,
++    x: at() + 200,
++    y: at(),
++    angle: rnd() * 6 - 3,
++    alive: true,
++    steer: 0,
++    throttle: rnd() < 0.5 ? 1 : 0,
++    cooldown: 0,
++    ammo: 10 - (round % 9),
++    ammoProgress: 0,
++    shield: false,
++    power: null,
++    powerTime: 0,
++    powerShots: 0,
++    vx: 0,
++    vy: 0,
++    stuck: 0,
++    kills: 0,
++  }));
++  const bullets = Array.from({ length: 14 }, (_, i) => {
++    const a = rnd() * 6.28;
++    return { x: at() + 200, y: at(), vx: Math.cos(a) * 140, vy: Math.sin(a) * 140, owner: i % 6, life: 5, age: 1, bounces: 1 };
++  });
++  return {
++    self: tanks[0],
++    tanks,
++    enemies: tanks.slice(1),
++    bullets,
++    powerups: [{ x: 96, y: 96, type: 'shield', life: 9 }],
++    mines: [],
++    map: { cols, rows, width: cols * CELL, height: rows * CELL, cells, walls: [], seed: '' },
++    match: { round: 1, elapsed: 10 + round * 3, scores: [], kills: [], target: 0, state: 'playing' },
++    random: rnd,
++  } as unknown as BotContext;
++}
++/** 核对物理用（练习录像/physics.mjs），比赛时不会用到。 */
++function setMaze(z: Maze): void {
++  CELLS = z.cell;
++  NODE = z.node;
++  DIST = z.dist;
++  NEXT = z.next;
++  COLS = z.cols;
++  ROWS = z.rows;
++  NC = z.cols + 1;
++  NN = z.n;
++}
++

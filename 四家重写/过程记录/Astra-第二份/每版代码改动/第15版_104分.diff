@@ -1,0 +1,227 @@
+--- 第14版
++++ 第15版
+@@ -6,8 +6,9 @@
+ 
+ type Tank = BotContext['self'];
+ type Shell = BotContext['bullets'][number];
+-type Pose = Point & { angle: number };
+-
++
++// 赛场固定为 20 × 10。STEP 表示搜索的采样间隔，MAX 是可查询的最后一层。
++// 子弹的远期落点另记在 32 像素网格中，仅作为选择路线的辅助信息。
+ const PI = Math.PI, TAU = 2 * PI, STEP = 1 / 30, MAX = 56;
+ const { min, max, abs, sin, cos, atan2, sqrt } = Math;
+ const sq = (n: number) => n * n;
+@@ -196,13 +197,12 @@
+   drive: number;
+   cost: number;
+   value: number;
+-  slow: number;
+   danger: number;
+   first: number;
+   hx: number; hy: number; hu: number; hv: number;
+ }
+ function makeWay(): Way {
+-  return {x:0,y:0,angle:0,cost:0,value:0,steer:0,drive:0,slow:0,danger:0,first:0,hx:0,hy:0,hu:0,hv:0};
++  return {x:0,y:0,angle:0,cost:0,value:0,steer:0,drive:0,danger:0,first:0,hx:0,hy:0,hu:0,hv:0};
+ }
+ 
+ interface Aim {
+@@ -260,7 +260,6 @@
+   private lockY = new Float64Array(256);
+   private lockC = new Float64Array(256);
+   private lockS = new Float64Array(256);
+-  private lastShot = -2;
+   private paths=[Array.from({length:400},makeWay),Array.from({length:400},makeWay)];
+   private picks=Array.from({length:24},makeWay);
+   private work:Way[]=[];
+@@ -293,6 +292,7 @@
+     super(CONTEST_PROFILE);
+   }
+ 
++  // 观测只在本次决策有效。保留目标编号以减少来回换目标，同时更新双方的冷却和视线。
+   private targets() {
+     const me = this.me, m = this.m;
+     const d = m.distances(at(me));
+@@ -323,6 +323,7 @@
+     }
+   }
+ 
++  // 比较到达道具和交战区域的实际通路。碰到两队混战时优先支援近处的队友。
+   private planRoute() {
+     const me = this.me, m = this.m;
+     const start = at(me), ds = m.distances(start);
+@@ -424,10 +425,9 @@
+     this.goalWeight = this.targetItem ? 1.55 : 1.1;
+     this.initialD = sqrt(sq(this.gx-me.x)+sq(this.gy-me.y));
+     this.turnWeight=0;
+-    this.centerWeight=this.targetItem?.08:.42;
++    this.centerWeight=this.targetItem ? 0.08:.42;
+     this.active=false;
+     this.assault=0;
+-    if (this.help && combat) this.goalWeight*=1.24;
+     if (!enemy) this.goalWeight = 0;
+     else {
+       this.face=enemy.a;
+@@ -453,6 +453,7 @@
+         } else this.goalWeight=clamp(.34+(enemy.path-3)*.22,.28,1.15);
+       }
+     }
++    if (this.help && combat && !this.assault) this.goalWeight*=1.19;
+     if (sq(this.homeX - me.x) + sq(this.homeY - me.y) > 33 * 33) {
+       this.homeTime = this.t;
+       this.homeX = me.x;
+@@ -464,6 +465,7 @@
+     }
+   }
+ 
++  // 普通炮弹在两次撞墙之间匀速运动。到达反射点后，当前步剩余的路程仍然要走完。
+   private predict(b: Shell) {
+     const m = this.m, me = this.me, own = b.owner === me.id;
+     if (b.held === me.id || (own && (b.grace || 0) > MAX * STEP)) return;
+@@ -587,7 +589,7 @@
+           const dx=cos(aim),dy=sin(aim);
+           const len=this.m.ray(sx,sy,dx,dy,q.d+86);
+           if (len<34) continue;
+-          const weight=(h?.51:.33)*(this.me.shield?.42:1)*(q.d>150?.52:1)*
++          const weight=(h ? 0.51:.33)*(this.me.shield ? 0.42:1)*(q.d>150 ? 0.52:1)*
+             (t.power==='scatter'?1.35:1)*(1-dt*1.35);
+           this.crossfire.push({x:sx,y:sy,dx,dy,length:len,width:weight,k:dt*30});
+         }
+@@ -643,7 +645,7 @@
+         const err=sq(rx-u*p)+sq(ry-v*p);
+         if (err>sq(115)) continue;
+         const total=run+p;
+-        const time=turn+(beam?(rail?.45:.35):total/speed);
++        const time=turn+(beam?(rail ? 0.45:.35):total/speed);
+         if (time < (t.aegis||0) || (!beam && time < (t.magnet||0)+.16 && t.magnet)) continue;
+         const lead=min(.54,time) * (t.charging ? 0 : time<.3 ? .75 : .50);
+         const px=rx+q.vx*lead,py=ry+q.vy*lead;
+@@ -670,7 +672,7 @@
+           if (direct && total>82 && time>.54) value*=.87;
+           if (total<150 && slip<.35 && e<10) value+=10;
+           const density=clamp(1-e0/98,0,1);
+-          cross+=density*min(1,length/73)*max(0,1-total*.00068)*(t.camo?.32:1)*12;
++          cross+=density*min(1,length/73)*max(0,1-total*.00068)*(t.camo ? 0.32:1)*12;
+           if (miss<w && time<.24 && e0<24) value+=48;
+           if (total < 90 && e > w) value*=.31;
+           if (total>360) value*=1- .00076*(total-360);
+@@ -681,7 +683,7 @@
+         cross+=min(26,value)*.15;
+       }
+       if (rail || !(nx || ny)) break;
+-      x+=u*length+nx*(laser?.03:.02); y+=v*length+ny*(laser?.03:.02);
++      x+=u*length+nx*(laser ? 0.03:.02); y+=v*length+ny*(laser ? 0.03:.02);
+       const dot=2*(u*nx+v*ny);
+       u-=dot*nx; v-=dot*ny;
+       run+=length;
+@@ -762,7 +764,6 @@
+     if (now<2.8 && me.ammo<3 && this.t<69 && !me.power) return true;
+     this.desired=adj/.0325;
+     this.fire=true;
+-    this.lastShot=this.t;
+     this.nextScan=this.t+.21;
+     return true;
+   }
+@@ -836,7 +837,7 @@
+         if (best>10) for (const delta of [-.012,.012,-.024,.024]) evaluate(mid+delta);
+       }
+       this.aim={angle:aim,score,range,until:t+.21};
+-      this.nextScan=t+(urgent?.03:this.nearest>380?.16:.083);
++      this.nextScan=t+(urgent ? 0.03:this.nearest>380 ? 0.16:.083);
+     }
+     const a=wrap(this.aim.angle-me.angle);
+     const backwards=this.active && !beam && !home && abs(wrap(this.aim.angle-this.face))>1.3;
+@@ -857,7 +858,7 @@
+     }
+     if (home && rate>=0 && abs(a)<.36 && !me.camo) rate+=65;
+     const fast=rate>120 || urgent && rate>88;
+-    const matched=abs(a)<.043 || rate>this.aim.score*(this.nearest<140?.80:.68);
++    const matched=abs(a)<.043 || rate>this.aim.score*(this.nearest<140 ? 0.80:.68);
+     if (rate<need || !(matched||fast)) return;
+     if (this.active && !beam && !home && abs(wrap(angle-this.face))>1.32 && rate<108) return;
+     if (q && q.d<90 && abs(wrap(angle-q.a))>.12 && !beam && !home && !scatter) return;
+@@ -871,7 +872,6 @@
+     if (beam && (this.rate(angle,0,-.011)<0 || this.rate(angle,0,.011)<0)) return;
+     this.fire=true;
+     this.desired=delta/.0325;
+-    this.lastShot=t;
+     this.nextScan=t+.18;
+   }
+ 
+@@ -926,7 +926,7 @@
+     for (const p of this.obs.mines) {
+       if (p.life<k*STEP || p.armIn>k*STEP+.015 || (this.me.aegis||0)>k*STEP+.02) continue;
+       const dd=sq(x-p.x)+sq(y-p.y);
+-      if (dd<sq(24) && this.m.clear(p.x,p.y,x,y)) return 40000+500*(MAX-k);
++      if (dd<sq(24) && this.m.clear(p.x,p.y,x,y)) return 50000+2000*(MAX-k);
+       if (dd<sq(40)) risk+=(1600-dd)*.011;
+     }
+     return risk;
+@@ -934,7 +934,7 @@
+ 
+   private advance(parent: Way, steer: number, drive: number, begin: number, n: number, id: number): Way {
+     let x=parent.x, y=parent.y, a=parent.angle, cost=parent.cost;
+-    let danger=parent.danger, slow=parent.slow;
++    let danger=parent.danger;
+     const m=this.m;
+     const delta=steer*.13, step=drive*3.6;
+     const first = begin===0;
+@@ -966,7 +966,6 @@
+           ty+=m.ny*(pen+.002);
+           if (pen>.12) {
+             cost+=decay*(1.9+pen*3.1);
+-            slow+=pen;
+           }
+         }
+       }
+@@ -995,7 +994,7 @@
+         }
+         if (myGuard<k*STEP) {
+           const d=sqrt(sq(x-hx)+sq(y-hy));
+-          if (d<21.8) {danger=30100+500*(MAX-k);break;}
++          if (d<21.8) {danger=50000+2000*(MAX-k);break;}
+           const dot=((x-hx)*hu+(y-hy)*hv)/d;
+           cost+=decay*(sq(max(0,37-d))*.31+max(0,dot-.5)*max(0,120-d)*.41);
+         }
+@@ -1063,7 +1062,7 @@
+         if (exposed) pose+=.4*D;
+       } else {
+         const facing=clamp(.65+inFront/max(5,D)*.6,.15,1);
+-        const factor=(survive?.29:1)*(lethal?1:.36)*(exposed?1:.44)*(this.assault>0?.5:1);
++        const factor=(survive ? 0.29:1)*(lethal?1:.36)*(exposed?1:.44)*(this.assault>0 ? 0.5:1);
+         const close=max(0,(them?218:158)-D);
+         p+=close*(.11+.18*facing)*factor;
+         if (inFront>5) {
+@@ -1104,7 +1103,7 @@
+         const d2=dx*dx+dy*dy;
+         if (d2<1600) space+=sq(40-sqrt(d2));
+       }
+-      const wall=space*(this.danger?.028:.019);
++      const wall=space*(this.danger ? 0.028:.019);
+       cost+=wall*decay;
+       pose+=wall;
+     }
+@@ -1160,7 +1159,7 @@
+     const result=this.out[id];
+     result.hx=hx;result.hy=hy;result.hu=hu;result.hv=hv;
+     result.x=x; result.y=y; result.angle=a; result.cost=cost; result.value=value;
+-    result.steer=steer; result.drive=drive; result.slow=slow; result.danger=danger;
++    result.steer=steer; result.drive=drive; result.danger=danger;
+     result.first=first?id:parent.first;
+     return result;
+   }
+@@ -1202,10 +1201,12 @@
+     return true;
+   }
+ 
++  // 交替使用两个对象池保存相邻深度的候选，将首个动作单独保留到搜索结束。
++  // 临近计算预算时直接取最后一层里最安全的动作。
+   private search() {
+     const me=this.me;
+     const root: Way={x:me.x,y:me.y,angle:me.angle,drive:this.lastDrive,steer:this.lastSteer,
+-      first:0,value:0,cost:0,slow:0,danger:0,hx:this.chase?.x||0,hy:this.chase?.y||0,
++      first:0,value:0,cost:0,danger:0,hx:this.chase?.x||0,hy:this.chase?.y||0,
+       hu:(this.chase?.vx||0)/161,hv:(this.chase?.vy||0)/161};
+     const near=this.danger===2, combat=this.nearest<200;
+     const layers=near ? 11 : this.danger ? 9 : combat ? 4 : 3;

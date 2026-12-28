@@ -1,0 +1,64 @@
+--- 第45版
++++ 第46版
+@@ -52,6 +52,10 @@
+   race: 1,
+   swing: 0.06,
+   chase: 3,
++  soft: 1,
++  press: 0,
++  turned: 1.1,
++  ready: 0.3,
+   few: 2,
+   first: 3,
+   taper: 0.7,
+@@ -1311,6 +1315,8 @@
+   private goalY = 0;
+   private goalWant = 0;
+   private goalWeight = 0;
++  /** 比想要的距离更近时，扣分打几折。 */
++  private goalSoft = 1;
+   private seq = 1;
+   private lastTick = 0;
+   private homers: Homer[] = [];
+@@ -2700,6 +2706,7 @@
+   private pickGoal(o: BotContext, myCell: number): void {
+     const me = o.self;
+     const time = o.match.elapsed;
++    this.goalSoft = 1;
+     let target: Foe | null = null,
+       best = 1e9;
+     for (const f of this.foes) {
+@@ -2721,12 +2728,20 @@
+       // 快到时间了还没分出胜负，等着没有分：靠近点打
+       this.goalWant = me.ammo <= 2 && time < 70 ? P.lowAmmo : time > 85 ? P.late : P.engage;
+       this.goalWeight = P.goal;
++      if (me.ammo > 2 || time >= 70) this.goalSoft = P.soft;
+       // 他打空了，我还有子弹：追上去
+       if (time < 70 && target.ammo <= 0 && target.shots <= 0 && me.ammo >= 2 && target.path < 500) this.goalWant = Math.min(this.goalWant, 70);
+       // 他的炮口没朝着我、我又打得了：趁机贴上去
+-      if (P.chase > 0 && target.path < 300 && !target.shield && target.aegis <= 0 && target.magnet <= 0 && !target.camo && me.cooldown < 0.3 && (me.ammo >= 2 || me.powerShots > 0)) {
++      if (P.chase > 0 && target.path < 300 && !target.shield && target.aegis <= 0 && target.magnet <= 0 && !target.camo && me.cooldown < P.ready && (me.ammo >= 2 || me.powerShots > 0)) {
+         const off = Math.abs(wrap(this.lookAt(target.x, target.y, me.x, me.y) - target.a));
+-        if (off > 1.1 || (target.busy && off > 0.3)) (this.goalWant = 45), (this.goalWeight = P.goal * P.chase);
++        let go = off > P.turned || (target.busy && off > 0.3);
++        if (!go && P.press > 0 && target.path < 190) {
++          // 我的子弹正在他身边乱弹，他得先顾着躲：跟着子弹压上去
++          let mine = 0;
++          for (const b of o.bullets) if (b.owner === me.id && Math.hypot(b.x - target.x, b.y - target.y) < 110) mine++;
++          go = mine >= 2 || (mine === 1 && (off > 0.35 || target.cooldown > 0.15));
++        }
++        if (go) (this.goalWant = 45), (this.goalWeight = P.goal * P.chase);
+       }
+     } else {
+       this.goalCell = myCell;
+@@ -3275,8 +3290,8 @@
+     return (P.face * (dx * c + dy * s) * (1 - d / 420)) / l;
+   }
+   private potential(x: number, y: number): number {
+-    const d = pathLength(x, y, this.goalCell, this.goalX, this.goalY);
+-    return -Math.abs(d - this.goalWant) / 108;
++    const gap = pathLength(x, y, this.goalCell, this.goalX, this.goalY) - this.goalWant;
++    return (gap < 0 ? gap * this.goalSoft : -gap) / 108;
+   }
+ 
+   // ───────────── 开火 ─────────────

@@ -1,0 +1,60 @@
+--- 第21版
++++ 第22版
+@@ -1267,9 +1267,11 @@
+         this.beams.push({ step: Math.max(1, Math.ceil(t.charging.left / SDT)), path: t.charging.path as { x: number; y: number }[], radius: t.charging.radius ?? 2.7, from: 0 });
+     this.selectBullets(me.x, me.y, me.id, me.magnet ?? 0);
+     this.myId = me.id;
++    this.mines = o.mines;
+     this.safeUntil = Math.floor(Math.max(me.aegis ?? 0, me.magnet ?? 0) / SDT);
++    const danger = this.relevantCount + this.homers.length + this.beams.length > 0;
+     // 上一次想完还是每条都会死：这次先花时间找活路，别的往后排
+-    const saved = this.doomed && P.escape > 0 && this.relevantCount + this.homers.length > 0 ? this.rescue(0, me.x, me.y, c0, s0, begun + P.first) : 0;
++    const saved = this.doomed && P.escape > 0 && danger ? this.rescue(0, me.x, me.y, c0, s0, begun + P.first) : 0;
+     this.loadFoes(o, begun);
+     this.loadThreats(o);
+     this.pickGoal(o, myCell);
+@@ -1365,7 +1367,7 @@
+       }
+     }
+     // 目前每条都会死（或者活路没剩几条）：系统地搜一遍逃生路线
+-    if (P.escape > 0 && this.relevantCount + this.homers.length > 0) {
++    if (P.escape > 0 && danger) {
+       let live = 0;
+       for (let p = 0; p < plan; p++) if (DEAD[p] >= K) live++;
+       if (live <= P.few) {
+@@ -1462,6 +1464,18 @@
+     }
+     return false;
+   }
++  /** 第 k 步，正在推演的车会不会被光束扫到、踩到地雷。 */
++  private scorched(k: number): boolean {
++    for (const h of this.beams) if (k >= h.step - 1 && k <= h.step + 1 && beamTouches(h.path, h.radius + 1.2, h.from, px, py, pc, ps)) return true;
++    for (const m of this.mines) {
++      if (m.armIn > k * SDT || m.life < k * SDT) continue;
++      const dx = m.x - px,
++        dy = m.y - py;
++      if (dx * dx + dy * dy < 25 * 25) return true;
++    }
++    return false;
++  }
++  private mines: BotContext['mines'] = [];
+   private myId = 0;
+   private safeUntil = 0;
+   /** 第 plan 条开法走到第 k0 步以后，随便换几种开法，有几成还能活到最后。 */
+@@ -1678,6 +1692,7 @@
+    */
+   private escape(plan: number, x: number, y: number, c: number, s: number, stop: number, cap: number): number {
+     const layers = LAYER.length;
++    const hazards = this.beams.length > 0 || this.mines.length > 0;
+     this.reached = 0;
+     let live = 1,
+       total = 1;
+@@ -1730,7 +1745,7 @@
+               oy = py;
+             fine = step < 12;
+             advance(st, th);
+-            if (this.struck(step + k, ox, oy)) {
++            if (this.struck(step + k, ox, oy) || (hazards && this.scorched(step + k))) {
+               ok = false;
+               break;
+             }

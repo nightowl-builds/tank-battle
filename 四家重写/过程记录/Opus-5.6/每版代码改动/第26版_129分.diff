@@ -1,0 +1,187 @@
+--- 第25版
++++ 第26版
+@@ -61,6 +61,8 @@
+   early: 1,
+   exact: 12,
+   beam: 0.5,
++  back: 1,
++  narrow: 2.2,
+   extra: 2.4,
+   reserve: 2.5,
+   sure: 1,
+@@ -125,6 +127,22 @@
+   return table[table.length - 1][1];
+ }
+ const HIT_PX = Float32Array.from({ length: 161 }, (_, d) => lookup(HIT_AT, d));
++/**
++ * 同一份统计再按“挨打的人身后（顺着弹道）还有多少空地”分开：背后贴墙的，65～85 像素挨一枪死一半；
++ * 身后有 80 像素以上空地、能一边退一边让的，只有一成。三行是 35、60、90 像素空地，列是距离。
++ */
++const BACK_AT = [50, 60, 75, 100, 135, 180, 260];
++const BACK_HIT = [
++  [1, 0.8, 0.5, 0.24, 0.17, 0.06, 0.02],
++  [0.95, 0.6, 0.27, 0.08, 0.025, 0.02, 0.015],
++  [0.9, 0.45, 0.13, 0.05, 0.02, 0.01, 0.01],
++];
++const BACK_PX = Float32Array.from({ length: 3 * 261 }, (_, i) =>
++  lookup(
++    BACK_AT.map((d, q) => [d, BACK_HIT[(i / 261) | 0][q]]),
++    i % 261,
++  ),
++);
+ /** 每半帧步一格：第 i 格 = i 帧的反应时间。 */
+ const HURRY_TICK = Float32Array.from({ length: 301 }, (_, t) => lookup(HURRY, t / 120));
+ 
+@@ -972,6 +990,44 @@
+     }
+   }
+   return true;
++}
++
++/** 从 (x,y) 沿 (ux,uy) 走多远碰墙，最多看 limit。 */
++function openRun(x: number, y: number, ux: number, uy: number, limit: number): number {
++  let cx = clamp((x / CELL) | 0, 0, COLS - 1),
++    cy = clamp((y / CELL) | 0, 0, ROWS - 1);
++  let tx = ux > 1e-6 ? ((cx + 1) * CELL - x) / ux : ux < -1e-6 ? (cx * CELL - x) / ux : 1e9,
++    ty = uy > 1e-6 ? ((cy + 1) * CELL - y) / uy : uy < -1e-6 ? (cy * CELL - y) / uy : 1e9;
++  for (let guard = 0; guard < 8; guard++) {
++    const w = CELLS[cy * COLS + cx];
++    if (tx < ty) {
++      if (tx >= limit) return limit;
++      if (w & (ux > 0 ? 2 : 8)) return tx;
++      cx += ux > 0 ? 1 : -1;
++      tx += CELL / Math.abs(ux);
++    } else {
++      if (ty >= limit) return limit;
++      if (w & (uy > 0 ? 4 : 1)) return ty;
++      cy += uy > 0 ? 1 : -1;
++      ty += CELL / Math.abs(uy);
++    }
++  }
++  return limit;
++}
++/** 从 d 像素外沿 (ux,uy) 打 (x,y) 那辆车，打中的把握：看他身后和两边有没有空地。 */
++function hitChance(x: number, y: number, ux: number, uy: number, d: number): number {
++  const i = d < 260 ? d | 0 : 260;
++  const back = openRun(x, y, ux, uy, 90);
++  const row = back <= 60 ? 0 : 261;
++  const u = back <= 35 ? 0 : back <= 60 ? (back - 35) / 25 : (back - 60) / 30;
++  const p = BACK_PX[row + i] + (BACK_PX[row + 261 + i] - BACK_PX[row + i]) * u;
++  // 夹在窄过道里，左右都让不开
++  if (openRun(x, y, -uy, ux, 52) < 52 && openRun(x, y, uy, -ux, 52) < 52) return Math.min(0.9, p * P.narrow);
++  return p;
++}
++/** 同样的距离，比平均好打几倍。 */
++function softness(x: number, y: number, ux: number, uy: number, d: number): number {
++  return clamp(1 + P.back * (hitChance(x, y, ux, uy, d) / HIT_PX[Math.min(160, d | 0)] - 1), 0.4, 2.6);
+ }
+ 
+ // ───────────────────────── 推演用的大数组 ─────────────────────────
+@@ -1981,18 +2037,20 @@
+           const dx = x - ex,
+             dy = y - ey;
+           const d2 = dx * dx + dy * dy;
+-          if (d2 > 135 * 135) continue;
++          if (d2 > 155 * 155) continue;
+           const d = Math.sqrt(d2);
+-          const p = HIT_PX[d | 0];
+           let mine = 0,
+             theirs = 0,
+             now = fired;
+-          if ((k >= ready || k === shotAt) && k > vulnerable && (p > mineBest || k === shotAt)) {
++          if ((k >= ready || k === shotAt) && k > vulnerable) {
+             const mc = PC[b + k],
+               ms = PS[b + k];
+             const along = -(dx * mc + dy * ms),
+               side = dx * ms - dy * mc;
+-            if (along > 0 && side < 12 && side > -12) mine = p;
++            if (along > 0 && side < 12 && side > -12) {
++              mine = P.back > 0 ? hitChance(ex, ey, -dx / d, -dy / d, d) : HIT_PX[d | 0];
++              if (mine <= mineBest && k !== shotAt) mine = 0;
++            }
+           }
+           if (armed && k >= his && k > safe) {
+             now = AIM[AIM_ROW[((1 + (dx * f.c + dy * f.s) / (d + 1e-6)) * 100) | 0] + k];
+@@ -2001,7 +2059,8 @@
+               const met = 0.8 * AIM[AIM_ROW[((1 + (dx * AC[a0 + k] + dy * AS[a0 + k]) / (d + 1e-6)) * 100) | 0] + (k < 5 ? k : 5)];
+               if (met > now) now = met;
+             }
+-            theirs = (Math.max(0, now - fired) + fired * 0.06) * p;
++            theirs = Math.max(0, now - fired) + fired * 0.06;
++            if (theirs > 0.004) theirs *= P.back > 0 ? hitChance(x, y, dx / d, dy / d, d) : HIT_PX[d | 0];
+           }
+           if (mine === 0 && theirs < 0.0015) continue;
+           if (!clearLine(ex, ey, x, y)) continue;
+@@ -2905,8 +2964,15 @@
+           dy = VY[base + k] - PY[i];
+         if (dx > 28 || dx < -28 || dy > 28 || dy < -28) continue;
+         if (touches(dx, dy, PC[i], PS[i], 0)) {
+-          const r = V_W[v] * HURRY_TICK[(k - from) * TICKS];
++          let r = V_W[v] * HURRY_TICK[(k - from) * TICKS];
+           const e = V_E[v];
++          if (P.back > 0 && r * 2.6 > RISK_BY[e]) {
++            const f = this.foes[e];
++            const fx = PX[i] - f.x,
++              fy = PY[i] - f.y;
++            const d = Math.hypot(fx, fy) + 1e-6;
++            r *= softness(PX[i], PY[i], fx / d, fy / d, d);
++          }
+           if (r > RISK_BY[e]) (RISK_BY[e] = r), (RISK_AT[e] = from);
+           break;
+         }
+@@ -3033,7 +3099,10 @@
+       // 打空了的一方没有威胁，是活靶子
+       const hh = f.ammo > 0 || f.shots > 0 ? h : 0;
+       const mm = m * this.gun;
+-      total += g * (0.27 * mm * (1 - hh) * f.worth - 0.3 * hh * (1 - mm) * this.life);
++      const good = 0.27 * mm * (1 - hh) * f.worth,
++        bad = 0.3 * hh * (1 - mm) * this.life;
++      if (good > 0.01) total += g * good * softness(fx, fy, dx / d, dy / d, d);
++      if (bad > 0.01) total -= g * bad * softness(x, y, -dx / d, -dy / d, d);
+     }
+     return total;
+   }
+@@ -3149,6 +3218,7 @@
+         }
+       }
+       if (!hit && rush === 0) continue;
++      if (rush > 0 && P.back > 0) rush *= this.cornered(e);
+       const h0 = f.doomed,
+         h = hit / n,
+         h1 = Math.min(1, h0 + h);
+@@ -3160,6 +3230,27 @@
+     }
+     return total;
+   }
++  /** 这一枪最早碰上敌人 e 的那一下，他身后有没有退路。 */
++  private cornered(e: number): number {
++    let at = -1,
++      first = 999;
++    for (let r = 0; r < E_N[e]; r++) {
++      const id = e * M + r;
++      if (E_HIT[id] === stamp && E_HITK[id] < first) (first = E_HITK[id]), (at = id);
++    }
++    if (at < 0 || first < 1) return 1;
++    const d = MUZZLE + 15 + ((first * TICKS - this.launch) * SHELL_SPEED) / 120;
++    if (d > 260) return 1;
++    let ux = SX[first] - SX[first - 1],
++      uy = SY[first] - SY[first - 1];
++    const l = Math.hypot(ux, uy);
++    if (l < 1 || l > 9) {
++      ux = Math.cos(this.launchAngle);
++      uy = Math.sin(this.launchAngle);
++    } else (ux /= l), (uy /= l);
++    return softness(EX[at * W + first], EY[at * W + first], ux, uy, Math.max(50, d));
++  }
++  private launchAngle = 0;
+   /** 正在估的这一枪第几帧出膛。 */
+   private launch = 0;
+   /** 对手不会躲的把握：开局什么水平的都有，活得越久的越会躲。 */
+@@ -3222,6 +3313,7 @@
+   /** 从 (x,y) 朝 angle 开一枪值多少（不减弹药价）。 */
+   private gainOf(o: BotContext, x: number, y: number, angle: number, t0: number): number {
+     this.launch = t0;
++    this.launchAngle = angle;
+     const power = o.self.powerShots > 0 || o.self.power === 'rapid' || o.self.power === 'scatter' ? o.self.power : null;
+     if (power === 'laser' || power === 'rail') return this.beamGain(o, x, y, angle, t0, power === 'rail');
+     if (power === 'mine') {

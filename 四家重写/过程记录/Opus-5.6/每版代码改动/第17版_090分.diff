@@ -1,0 +1,106 @@
+--- 第16版
++++ 第17版
+@@ -13,41 +13,41 @@
+ 
+ /** 可调的数。 */
+ const P = {
+-  budget: 4.2,
+-  death: 1.6,
++  budget: 4.8,
++  death: 2.4,
+   deathDecay: 0.985,
+   near: 0.07,
+-  risk: 0.8,
+-  goal: 0.05,
++  risk: 2.4,
++  goal: 0.07,
+   engage: 150,
+   lowAmmo: 300,
+   pickup: 0.08,
+-  trapTop: 0.05,
++  trapTop: 0.12,
+   trapPow: 8,
+   spray: 0.08,
+-  ammoCost: 1,
++  ammoCost: 0.5,
+   keep: 0.005,
+-  deadEnd: 0.03,
++  deadEnd: 0,
+   aimDecay: 0.985,
+   plans: 110,
+-  face: 0.02,
++  face: 0.06,
+   tight: 0.17,
+   push: 0,
+-  flex: 0.25,
++  flex: 0.2,
+   escape: 16,
+   late: 110,
+   clutter: 0.002,
+-  duel: 1,
++  duel: 1.2,
+   duelLife: 1.3,
+   charge: 0.4,
+-  corner: 0.15,
++  corner: 0.12,
+   look: 9,
+   mate: 0.4,
+   tau: 40,
+-  rush: 45,
+-  open: 0.02,
++  rush: 0,
++  open: 0,
+   openNear: 5,
+-  stance: 1,
++  stance: 1.6,
+   swarm: 0.006,
+ };
+ 
+@@ -1265,6 +1265,17 @@
+         gy = (((id / COLS) | 0) + 0.5) * CELL;
+       for (const gear of [1, -1]) {
+         this.drive(plan, me.x, me.y, c0, s0, id, gx, gy, gear);
++        consider(plan, -1, 0);
++        plan++;
++      }
++    }
++    // 炮口先转向近处的敌人（隔着弯就转向他要过来的口子）：站着等、往前压、往后退
++    for (let q = 0; q < this.close.length && q < 2; q++) {
++      const f = this.foes[this.close[q]];
++      this.pointer.angle = this.bearing(me.x, me.y, f);
++      this.pointer.ticks = Math.ceil(Math.abs(wrap(this.pointer.angle - me.angle)) / TURN);
++      for (let v = 0; v < 3; v++) {
++        this.aim(plan, me.angle, this.pointer, v);
+         consider(plan, -1, 0);
+         plan++;
+       }
+@@ -2239,6 +2250,7 @@
+         AS[a0 + k] = ps;
+       }
+     }
++    this.close.sort((a, b) => this.foes[a].path - this.foes[b].path);
+     for (let e = 0; e < this.foes.length; e++) {
+       const f = this.foes[e];
+       if (f.friend || f.camo) continue;
+@@ -2783,6 +2795,21 @@
+   }
+   /** 自己有没有子弹可打。 */
+   private gun = 1;
++  private pointer: Shot = { angle: 0, ticks: 0, value: 0, s: 0, t: 0 };
++  /** 从 (x,y) 看，敌人 f 会从哪个方向过来：不隔弯就是直线方向，隔弯就是他必经的下一格。 */
++  private bearing(x: number, y: number, f: Foe): number {
++    let dx = f.x - x,
++      dy = f.y - y;
++    const at = cellOf(x, y);
++    if (DIST[f.cell * NN + at] >= 2) {
++      let n = NEXT[f.cell * NN + at];
++      const m = NEXT[f.cell * NN + n];
++      if (m % COLS === at % COLS || ((m / COLS) | 0) === ((at / COLS) | 0)) n = m;
++      dx = ((n % COLS) + 0.5) * CELL - x;
++      dy = (((n / COLS) | 0) + 0.5) * CELL - y;
++    }
++    return Math.atan2(dy, dx);
++  }
+   private watch: Foe | null = null;
+   private facing(x: number, y: number, c: number, s: number): number {
+     const f = this.watch!;

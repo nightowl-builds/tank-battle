@@ -1,0 +1,76 @@
+--- 第34版
++++ 第35版
+@@ -13,31 +13,31 @@
+ 
+ /** 可调的数。 */
+ const P = {
+-  budget: 4.8,
+-  death: 2.4,
++  budget: 4.5,
++  death: 2.2,
+   deathDecay: 0.985,
+   near: 0.11,
+   risk: 2.6,
+-  goal: 0.1,
+-  engage: 145,
++  goal: 0.085,
++  engage: 120,
+   lowAmmo: 300,
+-  pickup: 0.08,
++  pickup: 0.07,
+   trapTop: 0.02,
+   quick: 0.35,
+   sealed: 0.6,
+   trapPow: 8,
+-  spray: 0.08,
++  spray: 0.07,
+   ammoCost: 0.5,
+-  keep: 0.005,
++  keep: 0.012,
+   aimDecay: 0.985,
+   plans: 110,
+   face: 0.06,
+   tight: 0.17,
+-  flex: 0.18,
++  flex: 0.21,
+   escape: 40,
+-  late: 110,
+-  clutter: 0.002,
+-  duel: 1.05,
++  late: 130,
++  clutter: 0.001,
++  duel: 1.1,
+   duelLife: 1.1,
+   charge: 0.32,
+   corner: 0.12,
+@@ -45,7 +45,7 @@
+   mate: 0.4,
+   tau: 40,
+   stance: 1.4,
+-  swarm: 0.006,
++  swarm: 0.008,
+   slow: 2,
+   race: 1,
+   swing: 0.06,
+@@ -58,10 +58,9 @@
+   back: 1,
+   narrow: 2.2,
+   hush: 0.9,
+-  ram: 1.2,
++  ram: 1.8,
+   prize: 0.6,
+   cross: 0.5,
+-  hunt: 1.5,
+   probe: 4,
+   wide: 12,
+   extra: 2.4,
+@@ -2633,8 +2632,7 @@
+       this.goalWant = me.ammo <= 2 && time < 70 ? P.lowAmmo : time > 85 ? P.late : P.engage;
+       this.goalWeight = P.goal;
+       // 开局人多、弱手也多：靠近点抢人头，别等别人捡走
+-      if (P.hunt > 0 && time < 25 && me.ammo >= 4 && this.foes.length >= 4 && !this.foes.some((f) => f.friend)) (this.goalWant = 100), (this.goalWeight = P.goal * P.hunt);
+-      // 他打空了，我还有子弹：追上去
++        // 他打空了，我还有子弹：追上去
+       if (time < 70 && target.ammo <= 0 && target.shots <= 0 && me.ammo >= 2 && target.path < 500) this.goalWant = Math.min(this.goalWant, 70);
+       // 他的炮口没朝着我、我又打得了：趁机贴上去
+       if (P.chase > 0 && target.path < 300 && !target.shield && target.aegis <= 0 && target.magnet <= 0 && !target.camo && me.cooldown < 0.3 && (me.ammo >= 2 || me.powerShots > 0)) {

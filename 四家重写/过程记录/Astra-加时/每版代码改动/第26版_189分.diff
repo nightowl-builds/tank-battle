@@ -1,0 +1,217 @@
+--- 第25版
++++ 第26版
+@@ -312,6 +312,7 @@
+   vx: number; vy: number;
+   d: number; path: number; a: number; los: boolean; ready: number;
+   c: number; s: number;
++  pinned:number;
+ }
+ const itemValue = {
+   mine: -1, rapid: 3.1, scatter: 3.5, frag: 5.4, homing: 14, laser: 3, rail: 9,
+@@ -420,7 +421,16 @@
+       if (!t.camo) this.nearest = min(this.nearest, D + (los ? 0 : 32 * min(6, max(0, path - 2))));
+       if (los && D<300) this.exposure++;
+       const v = t.camo ? 0 : 1;
+-      this.foes.push({t, d:D, path, a, los, ready, c:cos(t.angle), s:sin(t.angle),
++      let pinned=0;
++      if (!t.camo && D<470 && this.obs.enemies.length>1) {
++        for(const b of this.obs.bullets) {
++          if((b.owner===t.id&&!b.bounces) || b.held!==undefined) continue;
++          const dx=t.x-b.x,dy=t.y-b.y;
++          if(dx*dx+dy*dy<sq(141))pinned+=dx*b.vx+dy*b.vy>0?1:.4;
++        }
++        pinned=min(5,pinned);
++      }
++      this.foes.push({t, d:D, path, a, los, ready, pinned, c:cos(t.angle), s:sin(t.angle),
+         vx: clamp(t.vx, -108, 108) * v, vy: clamp(t.vy, -108, 108) * v});
+     }
+   }
+@@ -439,7 +449,7 @@
+       if (d<minD) {this.cover=f;minD=d;}
+     }
+     const buddy=this.cover;
+-    const support=buddy && this.foes.length>1 ? m.distances(at(buddy)) : null;
++    const support=buddy ? m.distances(at(buddy)) : null;
+     for (const q of this.foes) {
+       const t = q.t;
+       if (q.path < 5) group++;
+@@ -447,19 +457,19 @@
+       const s = q.path * 39 + q.d * .34 - (q.los ? 103 : 0) +
+         (support ? min(9,allyDist)*19 - (allyDist<4?65:0) : 0) +
+         (guard(t) > .5 || kitGuard(t) ? 250 : 0) + (t.shield ? 65 : 0) +
+-        (t.camo ? 173 : 0) - (this.focus === t.id ? 63 : 0) - 48 * q.ready;
++        (t.camo ? 173 : 0) - (this.focus === t.id ? 63 : 0) - 48 * q.ready - 17*q.pinned;
+       if (s < best) { best = s; enemy = q; }
+     }
+-    const power = guard(me) > .55 || kitGuard(me) || !!me.camo;
++    const power = guard(me) > .65 || kitGuard(me) || !!me.camo;
+     const strong = power || me.shield || me.power === 'scatter' && me.ammo >= 4;
+     const late = this.t > 103;
+     const outnumbered = max(0, group - 1);
+-    const bad = enemy && (guard(enemy.t) > .26 || kitGuard(enemy.t) || enemy.t.shield);
++    const bad = enemy && (guard(enemy.t) > .5 || kitGuard(enemy.t) || enemy.t.shield);
+     this.focus = enemy ? enemy.t.id : -1;
+     this.moving=0;
+     if (enemy) this.moving=(enemy.vx*(me.x-enemy.t.x)+enemy.vy*(me.y-enemy.t.y))/max(enemy.d,1);
+-    if (enemy && buddy && support && support[at(enemy.t)]<6 && enemy.path>3)
+-      this.help=1;
++    if (enemy && buddy && support && support[at(enemy.t)]<6 &&
++        (enemy.path>3 || !bad && group<=1 && buddy.ammo>0 && enemy.d>112)) this.help=1;
+     this.spacing = (power ? 52 : strong ? 92 : late ? 109 : 151)
+       + (bad ? 85 : 0) + outnumbered * 38 + (me.ammo <= 1 && this.t < 69 ? 44 : 0);
+     if (enemy && !bad && !enemy.t.camo && enemy.d < 205 &&
+@@ -470,13 +480,7 @@
+     for (const p of this.obs.powerups) {
+       const id = at(p), steps = ds[id];
+       if (steps > p.life * 1.75 + .5 || (p.type === 'shield' && me.shield)) continue;
+-      let value = itemValue[p.type]+(p.type==='homing'||p.type==='camo'?6:0);
+-      if (p.type==='shield'||p.type==='magnet'||p.type==='aegis') value+=3;
+-      if (me.power==='mine' && value>0) value+=6;
+-      if (p.type==='frag'||p.type==='rapid'||p.type==='scatter'||p.type==='laser') {
+-        if(me.power==='homing'||me.power==='rail')continue;
+-        if(!me.power || me.power==='mine')value+=1;
+-      }
++      const value = itemValue[p.type]+(p.type==='homing'||p.type==='camo'?6:0);
+       const dp = m.distances(id);
+       let near = 200;
+       for (const t of this.obs.tanks) if (t.alive && t.id !== me.id)
+@@ -507,7 +511,6 @@
+           if(k<1 || k>5 || path<3 || path>9 || degree<2)continue;
+           const x=cx(i),y=cy(i),d=sqrt(sq(ex-x)+sq(ey-y));
+           if(d<112)continue;
+-          if(bad && (x-me.x)*(me.x-ex)+(y-me.y)*(me.y-ey)<-1000)continue;
+           const blocked=!m.clear(ex,ey,x,y,9);
+           const edge=min(x,1280-x,y,640-y);
+           const avoiding=group>1||bad||chase;
+@@ -521,7 +524,7 @@
+           if (support)benefit-=support[i]*3;
+           if (benefit>best) {best=benefit;this.coverCell=i;}
+         }
+-        this.coverTill=this.t+(bad?.21:.36);
++        this.coverTill=this.t+.36;
+       }
+       if(this.coverCell>=0 && this.coverCell!==start) {
+         this.covered=true;
+@@ -547,6 +550,27 @@
+         }
+       }
+     }
++    // 队友已经拉住一个敌人时，争取从侧面形成第二个射角。
++    // 目标在动，因此只把临时落点当作接敌前的转向参考。
++    if (this.help && buddy && support && enemy && !bad && !strong &&
++        !this.targetItem && enemy.path>=3 && enemy.path<=9 && dest===enemy.t) {
++      const t=enemy.t;
++      const field=m.distances(at(t));
++      const bx=buddy.x-t.x,by=buddy.y-t.y;
++      const distB=max(1,sqrt(bx*bx+by*by));
++      let best=-1e5,id=-1;
++      for(let j=0;j<200;j++){
++        const d=field[j],steps=ds[j];
++        if (d<2 || d>4 || d+steps>enemy.path+2 || steps<1 || support[j]<2 || m.links[j].length<2)continue;
++        const x=cx(j),y=cy(j), dx=x-t.x,dy=y-t.y, range=sqrt(dx*dx+dy*dy);
++        if (range<105 || range>244 || !m.clear(x,y,t.x,t.y))continue;
++        const share=(dx*bx+dy*by)/(range*distB);
++        const value=-abs(share+.35)*34+.91*this.access[j]-steps*8.6
++          -abs(range-158)*.12+(j===this.goal?12:0);
++        if (value>best) {best=value;id=j;}
++      }
++      if(id>=0)dest={x:cx(id),y:cy(id)};
++    }
+     this.goal = at(dest);
+     const remaining = m.distances(this.goal);
+     let i = start;
+@@ -556,10 +580,7 @@
+       let next = i, val = -1e6;
+       for (const j of m.links[i]) {
+         if (remaining[j] >= remaining[i]) continue;
+-        let s = m.links[j].length * 8 - .1 * sqrt(sq(cx(j)-dest.x) + sq(cy(j)-dest.y));
+-        for(const z of this.obs.mines) if(at(z)===j && !me.aegis) s-=60;
+-        if(this.targetItem && !strong && enemy && enemy.path<6)
+-          s+=6*min(5,m.distances(at(enemy.t))[j]);
++        const s = m.links[j].length * 8 - .1 * sqrt(sq(cx(j)-dest.x) + sq(cy(j)-dest.y));
+         if (s > val) {val=s; next=j;}
+       }
+       const x = cx(next), y = cy(next);
+@@ -591,19 +612,22 @@
+         const duel=this.foes.length===1;
+         const winning=enemy.ready>.32 && me.cooldown<.12 && enemy.d<119 ||
+           foeTurn>1.65 && enemy.ready<1 || enemy.t.power==='mine';
+-        this.assault=power ? 2.45 : strong ? 1.5 : bad || me.ammo<3 ? 0 :
++        this.assault=power ? 2.2 : strong ? 1.5 : bad || me.ammo<3 ? 0 :
+           winning && myTurn<1.38 && outnumbered<1 ? 1.32 : 0;
+         if (this.assault) {
+           this.spacing=power?42:85;
+-          this.goalWeight=power?2:1.1;
++          this.goalWeight=power?1.55:1.04;
+         } else if (enemy.los) {
+-          this.spacing=bad?245:this.help?146:duel?169:175;
++          this.spacing=bad?245:this.help?132:duel?169:175;
+           if(this.moving>53 && !this.help) this.spacing+=21;
+           this.goalWeight=clamp((enemy.d-this.spacing)/65,-.42,.83);
+         } else this.goalWeight=clamp(.34+(enemy.path-3)*.22,.28,1.15);
+       }
+     }
+-    if (this.help && combat && !this.assault) this.goalWeight*=1.19;
++    if (this.help && !this.assault && !this.targetItem) {
++      this.goalWeight*=1.25;
++      if(enemy && !bad && group<=1)this.spacing=132;
++    }
+     if (sq(this.homeX - me.x) + sq(this.homeY - me.y) > 33 * 33) {
+       this.homeTime = this.t;
+       this.homeX = me.x;
+@@ -698,8 +722,8 @@
+     this.sensedFrag=undefined;
+     for (const z of this.hazards) z.n = 0;
+     this.frag = undefined;
+-    this.reserve=kitGuard(this.me);
+-    this.reserveAegis=this.me.kit?.type==='aegis';
++    this.reserve=kitGuard(this.me) && this.foes.length===1 && !this.friends.length;
++    this.reserveAegis=this.reserve && this.me.kit?.type==='aegis';
+     this.chase=undefined;
+     this.heat.fill(0);
+     for (const b of this.obs.bullets) {
+@@ -718,7 +742,7 @@
+     for (const t of this.obs.tanks) {
+       if (!t.alive || !t.charging || t.id === this.me.id) continue;
+       const ch = t.charging;
+-      if (ch.left < (this.me.aegis || 0) || this.reserveAegis) continue;
++      if (ch.left < (this.me.aegis || 0)) continue;
+       for (let i=1;i<ch.path.length;i++) {
+         const a=ch.path[i-1], b=ch.path[i];
+         const d=dist(a,b);
+@@ -807,8 +831,8 @@
+         const total=run+p;
+         const time=turn+(beam?(rail ? 0.45:.35):total/speed);
+         if (time < (t.aegis||0)) continue;
+-        if (!beam && t.magnet && time < t.magnet+.34) {
+-          if (err<sq(76) && this.m.clear(x+u*p,y+v*p,t.x,t.y,3)) penalty+=95;
++        if(!beam && t.magnet && time < t.magnet+.31) {
++          if(err<sq(70) && this.m.clear(x+u*p,y+v*p,t.x,t.y,3))penalty+=87;
+           continue;
+         }
+         const lead=min(.54,time) * (t.charging ? 0 : time<.3 ? .75 : .50);
+@@ -842,7 +866,7 @@
+           if (total>360) value*=1- .00076*(total-360);
+           if (h>0 && length<23) value*=.73;
+         }
+-        value*=coeff;
++        value*=coeff*(1+.048*q.pinned);
+         if (value>top) {top=value; bestDist=total;}
+         cross+=min(26,value)*.15;
+       }
+@@ -1361,15 +1385,6 @@
+         pose+=max(0,width+4-D)*26 + max(0,width-D-canMove)*140;
+         cost+=max(0,width-D)*5;
+         pose-=side*min(8,left)*13;
+-      }
+-    }
+-    if (!this.me.aegis && !this.me.shield && this.obs.powerups.length && k<=20) {
+-      for(const p of this.obs.powerups) if (p.type==='mine' && this.me.power!=='mine') {
+-        const d2=sq(x-p.x)+sq(y-p.y);
+-        if(d2<sq(47)) {
+-          pose+=max(0,47-sqrt(d2))*1.22;
+-          if(d2<sq(26))cost+=31*decay;
+-        }
+       }
+     }
+     if (this.danger && myGuard<1.6) {

@@ -1,0 +1,265 @@
+--- 第4版
++++ 第5版
+@@ -32,6 +32,10 @@
+   face: 0.06,
+   tight: 0.35,
+   push: 0.7,
++  flex: 0.5,
++  escape: 16,
++  late: 150,
++  clutter: 0.01,
+ };
+ 
+ // ───────────────────────── 常数 ─────────────────────────
+@@ -1121,7 +1125,10 @@
+     const infinite = o.match.elapsed >= 70;
+     const rivals = this.foes.some((f) => !f.friend);
+     const boom = this.myFrag >= 0 && rivals;
+-    this.price = this.ammoPrice(o, infinite);
++    this.myId = me.id;
++    this.safeUntil = Math.floor(Math.max(me.aegis ?? 0, me.magnet ?? 0) / SDT);
++    this.pinSteps = me.powerShots > 0 && me.power === 'laser' ? Math.ceil(WEAPONS.laser.windup / SDT) + 1 : me.powerShots > 0 && me.power === 'rail' ? Math.ceil(WEAPONS.rail.windup / SDT) + 1 : 0;
++    this.price = this.ammoPrice(o, infinite) + P.clutter;
+     this.quickN = 0;
+     this.quickMode = !rivals || cool > TICKS ? 0 : boom ? 2 : armed ? 1 : 0;
+     this.burst = this.quickMode === 2 ? Math.max(0, this.burstValue(o)) : 0;
+@@ -1185,6 +1192,13 @@
+         plan++;
+       }
+     }
++    // 目前每条都会死：系统地搜一遍逃生路线
++    if (DEAD[bestPlan] < K && P.escape > 0 && this.relevantCount > 0) {
++      if (this.escape(plan, me.x, me.y, c0, s0)) {
++        consider(plan, -1, 0);
++        plan++;
++      }
++    }
+     // 随机开法；都会死就多试一些
+     while (plan < MAXP - 1 && (count < P.plans || DEAD[bestPlan] < K)) {
+       if ((plan & 3) === 0 && performance.now() - begun > P.budget) break;
+@@ -1193,8 +1207,24 @@
+       consider(plan, -1, 0);
+       plan++;
+     }
++    const total = plan;
++    // 分数靠前的几条，再看走到半路以后还剩多少活路
++    if (P.flex > 0 && this.relevantCount > 0 && DEAD[bestPlan] >= K) {
++      this.flexStamp++;
++      for (let i = 0; i < 9; i++) {
++        if (i > 2 && performance.now() - begun > P.budget + 0.6) break;
++        let at = -1;
++        for (let p = 0; p < total; p++) if (FLEXED[p] !== this.flexStamp && DEAD[p] >= K && (at < 0 || SCORE[p] > SCORE[at])) at = p;
++        if (at < 0) break;
++        FLEXED[at] = this.flexStamp;
++        const loss = P.flex * (this.flexOf(at, 14) - 1);
++        BONUS[at] += loss;
++        SCORE[at] += loss;
++      }
++      // 没查过的不许靠没扣分占便宜
++      for (let p = 0; p < total; p++) if (FLEXED[p] !== this.flexStamp) (SCORE[p] -= P.flex * 0.5), (BONUS[p] -= P.flex * 0.5);
++    }
+     // 复核：挑中的那条按引擎逐帧再走一遍，不成立就换下一条。
+-    const total = plan;
+     for (let pass = 0; pass < 7; pass++) {
+       bestPlan = 0;
+       for (let p = 1; p < total; p++) if (SCORE[p] > SCORE[bestPlan]) bestPlan = p;
+@@ -1216,6 +1246,139 @@
+     this.hasKeep = true;
+     return this.emit(o, bestPlan, bestShot, bestFireNow, bestDead, cool);
+   }
++  private flexStamp = 1;
++  /** 第 k 步，正在推演的车会不会被子弹打中（ox、oy 是上一步的位置）。 */
++  private struck(k: number, ox: number, oy: number): boolean {
++    if (k <= this.safeUntil) return false;
++    for (let q = 0; q < this.relevantCount; q++) {
++      const b = this.relevant[q];
++      if (k < B_FROM[b] || k > B_TO[b]) continue;
++      if (B_OWNER[b] === this.myId && k <= B_OWN[b]) continue;
++      const i = b * W + k;
++      const dx = BX[i] - px,
++        dy = BY[i] - py;
++      if (dx * dx + dy * dy > 1100) continue;
++      if (touches(dx, dy, pc, ps, 0.9)) return true;
++      if (k > B_FROM[b] + 1 && touches((dx + BX[i - 1] - ox) * 0.5, (dy + BY[i - 1] - oy) * 0.5, pc, ps, 0.9)) return true;
++    }
++    return false;
++  }
++  private myId = 0;
++  private safeUntil = 0;
++  /** 第 plan 条开法走到第 k0 步以后，随便换几种开法，有几成还能活到最后。 */
++  private flexOf(plan: number, k0: number): number {
++    const i = plan * W + k0;
++    let alive = 0;
++    for (const m of FLEX) {
++      px = PX[i];
++      py = PY[i];
++      pc = PC[i];
++      ps = PS[i];
++      let ok = true;
++      let still = 0;
++      for (let k = k0 + 1; k <= K; k++) {
++        const ox = px,
++          oy = py,
++          oc = pc;
++        const first = k - k0 <= m[2];
++        if (still !== (first ? 1 : 2)) {
++          advance(first ? m[0] : m[3], first ? m[1] : m[4]);
++          still = px === ox && py === oy && pc === oc ? (first ? 1 : 2) : 0;
++        }
++        if (this.struck(k, ox, oy)) {
++          ok = false;
++          break;
++        }
++      }
++      if (ok) alive++;
++    }
++    return alive / FLEX.length;
++  }
++  /** 逐层搜索逃生路线（每层 6 步），把活得最久的那条写进第 plan 行。 */
++  private escape(plan: number, x: number, y: number, c: number, s: number): boolean {
++    const L = 6,
++      layers = K / L,
++      cap = Math.min(P.escape, 40);
++    let live = 1,
++      total = 1;
++    XX[0] = x;
++    XY[0] = y;
++    XC[0] = c;
++    XS[0] = s;
++    XP[0] = -1;
++    let from = 0,
++      deepest = 0;
++    for (let layer = 0; layer < layers && live > 0; layer++) {
++      const begin = total;
++      const seen = new Set<number>();
++      const turn = Math.floor(this.rand() * 9);
++      for (let q = 0; q < 9; q++) {
++        for (let n = from; n < from + live; n++) {
++          if (total - begin >= cap || total >= XMAX) break;
++          const m = (q * 4 + n * 2 + turn) % 9;
++          const st = (m % 3) - 1,
++            th = ((m / 3) | 0) - 1;
++          px = XX[n];
++          py = XY[n];
++          pc = XC[n];
++          ps = XS[n];
++          let ok = true;
++          for (let k = 1; k <= L; k++) {
++            const ox = px,
++              oy = py;
++            fine = layer < 2;
++            advance(st, th);
++            if (this.struck(layer * L + k, ox, oy)) {
++              ok = false;
++              break;
++            }
++          }
++          fine = false;
++          if (!ok) continue;
++          const key = ((px / 5) | 0) * 40009 + ((py / 5) | 0) * 131 + Math.round((Math.atan2(ps, pc) + 4) * 4);
++          if (seen.has(key)) continue;
++          seen.add(key);
++          XX[total] = px;
++          XY[total] = py;
++          XC[total] = pc;
++          XS[total] = ps;
++          XP[total] = n;
++          XM[total] = m;
++          deepest = total;
++          total++;
++        }
++      }
++      from = begin;
++      live = total - begin;
++    }
++    if (!deepest) return false;
++    const chain: number[] = [];
++    for (let n = deepest; n > 0; n = XP[n]) chain.push(XM[n]);
++    chain.reverse();
++    for (let k = 0; k < K; k++) {
++      const m = chain[Math.min(chain.length - 1, (k / L) | 0)];
++      ST[plan * K + k] = (m % 3) - 1;
++      TH[plan * K + k] = ((m / 3) | 0) - 1;
++    }
++    return true;
++  }
++  /** 激光、电磁炮扣下扳机后车会被钉住：钉住那一阵会不会挨打。返回第几步，999 = 没事。 */
++  private pinnedHit(plan: number, at: number): number {
++    if (!this.pinSteps) return 999;
++    const i = plan * W + Math.min(K, at);
++    px = PX[i];
++    py = PY[i];
++    pc = PC[i];
++    ps = PS[i];
++    for (let k = at + 1; k <= Math.min(K, at + this.pinSteps); k++) if (this.struck(k, px, py)) return k;
++    // 钉住的时候站在敌人枪口里也不行
++    for (let v = 0; v < NV; v++) {
++      if (V_W[v] < 0.5) continue;
++      for (let k = Math.max(V_FROM[v], at + 1); k <= Math.min(V_TO[v], at + this.pinSteps); k++) if (touches(VX[v * W + k] - px, VY[v * W + k] - py, pc, ps, 0)) return k + 6;
++    }
++    return 999;
++  }
++  private pinSteps = 0;
+   private checkStamp = 1;
+   private shots: Shot[] = [];
+   private price = 0;
+@@ -1295,7 +1458,7 @@
+         SCORE[plan] = base;
+         return;
+       }
+-      const back = this.ownHit(plan, QUICK + i, dead);
++      const back = Math.min(this.ownHit(plan, QUICK + i, dead), this.pinnedHit(plan, Math.ceil(shot.ticks / TICKS)));
+       const gain = shot.value * Math.pow(P.aimDecay, shot.ticks / TICKS);
+       if (back < dead) {
+         DEAD[plan] = back;
+@@ -1307,7 +1470,7 @@
+     if (!this.quickMode) return;
+     const row = this.quickRow(o, ST[plan * K], TH[plan * K]);
+     if (row < 0) return;
+-    const back = this.ownHit(plan, row, dead);
++    const back = Math.min(this.ownHit(plan, row, dead), this.pinnedHit(plan, 1));
+     const with_ = (back < dead ? this.judge(plan, back, o) + BONUS[plan] : base) + this.quickV[row];
+     if (with_ > base) {
+       SCORE[plan] = with_;
+@@ -1758,7 +1921,8 @@
+       this.goalCell = target.cell;
+       this.goalX = target.x;
+       this.goalY = target.y;
+-      this.goalWant = me.ammo <= 2 && time < 70 ? P.lowAmmo : P.engage;
++      // 快到时间了还没分出胜负，等着没有分：靠近点打
++      this.goalWant = me.ammo <= 2 && time < 70 ? P.lowAmmo : time > 85 ? P.late : P.engage;
+       this.goalWeight = P.goal;
+     } else {
+       this.goalCell = myCell;
+@@ -2383,7 +2547,30 @@
+     return out;
+   }
+ }
+-const CHECKED = new Int32Array(MAXP);
++const CHECKED = new Int32Array(MAXP),
++  FLEXED = new Int32Array(MAXP);
++/** 查“活路”用的几种后续开法：转、走、几步，再转、走。 */
++const FLEX: readonly (readonly number[])[] = [
++  [0, 1, 60, 0, 1],
++  [0, -1, 60, 0, -1],
++  [1, 1, 10, 0, 1],
++  [-1, 1, 10, 0, 1],
++  [1, -1, 10, 0, -1],
++  [-1, -1, 10, 0, -1],
++  [0, 0, 60, 0, 0],
++  [1, 0, 11, 0, 1],
++  [-1, 0, 11, 0, 1],
++  [1, 0, 11, 0, -1],
++  [-1, 0, 11, 0, -1],
++];
++/** 逃生搜索的节点：位置、朝向、从哪来、用的哪种操作。 */
++const XMAX = 700;
++const XX = new Float32Array(XMAX),
++  XY = new Float32Array(XMAX),
++  XC = new Float32Array(XMAX),
++  XS = new Float32Array(XMAX),
++  XP = new Int16Array(XMAX),
++  XM = new Int8Array(XMAX);
+ const SX = new Float32Array(W),
+   SY = new Float32Array(W);
+ 

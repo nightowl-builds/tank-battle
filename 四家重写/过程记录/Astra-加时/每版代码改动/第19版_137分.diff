@@ -1,0 +1,287 @@
+--- 第18版
++++ 第19版
+@@ -32,18 +32,6 @@
+   queue = new Int16Array(200);
+   nx = 0;
+   ny = 0;
+-
+-  part=0;
+-  contactX=0;
+-  contactY=0;
+-  px=0;
+-  py=0;
+-  rotation=0;
+-  private x0=[-14,-14,-10,1.3];
+-  private x1=[13,13,10,23.7];
+-  private y0=[-12,9,-6,-1.7];
+-  private y1=[-9,12,6,1.7];
+-  private radius=[5,5,6,4.3];
+ 
+   constructor(map: ReadonlyGameMap) {
+     for (let i = 0; i < 200; i++) {
+@@ -181,90 +169,6 @@
+     this.nx = nx;
+     this.ny = ny;
+     return depth;
+-  }
+-
+-  // 精查时区分左右履带、车体和炮管。接触点要落在墙的表面，
+-  // 否则倒车时单侧履带卡住，绕错支点就会把车头送到弹道上。
+-  private contact(x:number,y:number,c:number,s:number) {
+-    const list=this.near[cell(x,y)];
+-    if (!list) {this.part=4;return 30;}
+-    let best=0, mask=0;
+-    for (let h=0;h<list.length;h++) {
+-      const wall=list[h];
+-      if (x+29<wall.x1 || y+29<wall.y1 || x-29>wall.x2 || y-29>wall.y2) continue;
+-      const vert=wall.x1===wall.x2;
+-      const dx=wall.x1-x,dy=wall.y1-y;
+-      const bar=vert?dx:dy, side=bar>0?1:-1, t=vert?dy:dx;
+-      const u=vert?c:s, v=vert?-s:c, w=vert?s:c, z=vert?c:-s;
+-      const a=u*side, b=v*side;
+-      for(let j=0;j<4;j++) {
+-        const r=this.radius[j], X=a>0?this.x1[j]:this.x0[j], Y=b>0?this.y1[j]:this.y0[j];
+-        const pen=X*a+Y*b+r-abs(bar);
+-        if(pen<1e-8)continue;
+-        const along=X*w+Y*z;
+-        let depth,nx,ny,pos;
+-        if(along>=t && along<=t+64){
+-          depth=pen; nx=vert?-side:0; ny=vert?0:-side; pos=along;
+-        } else {
+-          pos=along<t?t:t+64;
+-          const lx=bar*u+pos*w,ly=bar*v+pos*z;
+-          const ax=clamp(lx,this.x0[j],this.x1[j])-lx;
+-          const ay=clamp(ly,this.y0[j],this.y1[j])-ly;
+-          const ds=ax*ax+ay*ay;
+-          if(ds>=r*r-1e-8) continue;
+-          if(ds<1e-10) {this.part=4;this.nx=0;this.ny=0;return r;}
+-          const d=sqrt(ds);
+-          depth=r-d; nx=(c*ax-s*ay)/d;ny=(s*ax+c*ay)/d;
+-        }
+-        mask|=1<<j;
+-        if(depth>best) {
+-          this.nx=nx;this.ny=ny;best=depth;
+-          this.contactX=x+(vert?bar:pos)+nx*3;
+-          this.contactY=y+(vert?pos:bar)+ny*3;
+-        }
+-      }
+-    }
+-    this.part=mask;
+-    return best;
+-  }
+-
+-  // 地图远离车身时用一步圆弧，只有预计会碰墙的分支才逐帧解析接触。
+-  refine(x:number,y:number,angle:number,turn:number,travel:number) {
+-    let c=cos(angle),s=sin(angle);
+-    const delta=turn*.25, ds=travel*.125;
+-    for(let i=0;i<4;i++) {
+-      if(delta) {
+-        const aa=angle+delta, cc=cos(aa), ss=sin(aa);
+-        let tx=x,ty=y;
+-        for(let l=0;l<=3;l++){
+-          const depth=this.contact(tx,ty,cc,ss);
+-          if(!depth) {x=tx;y=ty;angle=aa;c=cc;s=ss;break;}
+-          tx+=this.nx*(depth+.001);ty+=this.ny*(depth+.001);
+-          if(sq(tx-x)+sq(ty-y)>sq(52*abs(delta)+.01))break;
+-        }
+-      }
+-      if(!ds)continue;
+-      for(let l=0;l<2;l++) {
+-        const X=x+ds*c,Y=y+ds*s;
+-        if(!this.contact(X,Y,c,s)){x=X;y=Y;continue;}
+-        if(this.part===1 || this.part===2) {
+-          const pivot=(this.part===1?-ds:ds)/21;
+-          const ox=x-this.contactX,oy=y-this.contactY;
+-          const cc=cos(pivot),ss=sin(pivot);
+-          const A=angle+pivot,C=cos(A),S=sin(A);
+-          let tx=x+ox*(cc-1)-oy*ss,ty=y+oy*(cc-1)+ox*ss;
+-          let depth=this.contact(tx,ty,C,S);
+-          if(depth>0 && depth<.225) {
+-            tx+=this.nx*(depth+.001);ty+=this.ny*(depth+.001);
+-            depth=this.contact(tx,ty,C,S);
+-          }
+-          if(!depth) {x=tx;y=ty;angle=A;c=C;s=S;continue;}
+-        }
+-        if(!this.contact(X,y,c,s))x=X;
+-        if(!this.contact(x,Y,c,s))y=Y;
+-      }
+-    }
+-    this.px=x;this.py=y;this.rotation=angle;
+   }
+ }
+ 
+@@ -973,18 +877,7 @@
+ 
+   // Risk against the hull and the gun in local coordinates. Hard hits dominate
+   // tactical preferences. Clearance still matters on two otherwise safe paths.
+-  private shellGap(x:number,y:number) {
+-    // 履带内侧和炮管两旁的空隙有时是仅剩的生路。
+-    const Y=abs(y);
+-    let g=sqrt(sq(max(0,abs(x+.5)-13.5))+sq(max(0,Y-12,9-Y)))-4.7;
+-    if(Y<9) {
+-      g=min(g,sqrt(sq(max(0,abs(x)-10))+sq(max(0,Y-6)))-5.7);
+-    }
+-    if(x>9) g=min(g,sqrt(sq(max(0,x-23.7))+sq(max(0,Y-1.7)))-4);
+-    return g;
+-  }
+-
+-  private risk(x: number, y: number, c: number, s: number, k: number, vx:number, vy:number, turn:number) {
++  private risk(x: number, y: number, c: number, s: number, k: number, vx:number, vy:number) {
+     const z=this.hazards[k];
+     let risk=0;
+     for (let i=0;i<z.n;i++) {
+@@ -992,28 +885,19 @@
+       const r=z.r[i];
+       const d2=px*px+py*py;
+       if (d2>sq(51+r)) continue;
+-      let gap=80;
+-      const du=z.dx[i]-vx,dv=z.dy[i]-vy;
+-      if (k<=5 && d2<sq(35)) {
+-        // 坦克在每帧先转向行驶，再判定飞掠车身的炮弹。
+-        for(let l=0;l<=3;l++){
+-          const back=l*.25, da=turn*back;
+-          const C=c*(1-.5*da*da)+s*da,S=s*(1-.5*da*da)-c*da;
+-          const bx=px-du*back,by=py-dv*back;
+-          const X=bx*C+by*S,Y=by*C-bx*S;
+-          gap=min(gap,this.shellGap(X,Y),
+-            this.shellGap(X-.25*(z.dx[i]*C+z.dy[i]*S),Y-.25*(z.dy[i]*C-z.dx[i]*S)));
+-        }
+-      } else {
+-        if (d2<sq(37) && k<22) {
+-          const t=clamp((px*du+py*dv)/(du*du+dv*dv+.001),0,1);
+-          px-=du*t; py-=dv*t;
+-        }
+-        gap=this.shellGap(px*c+py*s,py*c-px*s);
+-      }
++      if (d2<sq(37) && k<19) {
++        const du=z.dx[i]-vx,dv=z.dy[i]-vy;
++        const t=clamp((px*du+py*dv)/(du*du+dv*dv+.001),0,1);
++        px-=du*t; py-=dv*t;
++      }
++      const X=px*c+py*s,Y=abs(py*c-px*s);
++      const ax=max(0,abs(X+.5)-13.5);
++      const ay=max(0,Y-12);
++      let gap=sqrt(ax*ax+ay*ay)-4.7;
++      if (X>12) gap=min(gap,sqrt(sq(max(0,X-23.7))+sq(max(0,Y-1.7)))-4);
+       gap-=r;
+-      if (gap<(k<3 ? 0.025:k<7 ? 0.20:.46)) return 50000+2000*(MAX-k)+min(22,-gap)*25;
+-      risk+=.122*sq(max(0,16-gap))+.013*sq(max(0,31-gap));
++      if (gap<.7) return 50000+2000*(MAX-k)+min(22,-gap)*12;
++      risk+=.079*sq(max(0,14-gap))+.009*sq(max(0,30-gap));
+       if (gap<5) risk+=(k<8?10:4)*sq(5-gap);
+       if (gap<1.6) risk+=155;
+     }
+@@ -1071,21 +955,15 @@
+       const hold=k*STEP<locked;
+       const d=hold ? 0 : k===1 && this.fire && !this.frag && this.me.power!=='mine'
+         ? .75*delta+.0325*this.desired : delta;
+-      const oldAngle=a;
+       const u=cos(a+d*.625),v=sin(a+d*.625);
+       a+=d;
+-      let c=cos(a),s=sin(a);
++      const c=cos(a),s=sin(a);
+       let tx=x+(hold?0:u*step),ty=y+(hold?0:v*step);
+       if (tx%64<29 || tx%64>35 || ty%64<29 || ty%64>35) {
+         const pen=m.overlap(tx,ty,c,s);
+         if (pen>0) {
+-          if(k<=(this.incoming<=14 ? 8:5) && !hold) {
+-            m.refine(x,y,a-d,d,step);
+-            tx=m.px;ty=m.py;a=m.rotation;c=cos(a);s=sin(a);
+-          } else {
+-            tx+=m.nx*(pen+.002);
+-            ty+=m.ny*(pen+.002);
+-          }
++          tx+=m.nx*(pen+.002);
++          ty+=m.ny*(pen+.002);
+           if (pen>.12) {
+             cost+=decay*(1.9+pen*3.1);
+           }
+@@ -1122,7 +1000,7 @@
+         }
+       }
+       if (this.danger || this.obs.mines.length) {
+-        const r=this.risk(x,y,c,s,k,vx,vy,a-oldAngle);
++        const r=this.risk(x,y,c,s,k,vx,vy);
+         if (r>10000) {danger=r;break;}
+         cost+=r/(1+.075*k);
+       }
+@@ -1236,10 +1114,10 @@
+         const z=this.hazards[l];
+         for (let i=0;i<z.n;i++) {
+           const d2=sq(z.x[i]-x)+sq(z.y[i]-y);
+-          if (d2<sq(51)) future+=sq(51-sqrt(d2))/(l-k+1);
+-        }
+-      }
+-      pose+=future*.22;
++          if (d2<sq(47)) future+=sq(47-sqrt(d2))/(l-k+1);
++        }
++      }
++      pose+=future*.089;
+     }
+     const frag=this.sensedFrag;
+     if (frag && myGuard<seconds+.25 && k<25) {
+@@ -1331,21 +1209,17 @@
+       first:0,value:0,cost:0,danger:0,hx:this.chase?.x||0,hy:this.chase?.y||0,
+       hu:(this.chase?.vx||0)/161,hv:(this.chase?.vy||0)/161};
+     const near=this.danger===2, combat=this.nearest<200;
+-    const urgent=this.incoming<=14 || this.earliest<=6;
+-    const layers=near ? (urgent ? 12:11) : this.danger ? 9 : combat ? 4 : 3;
+-    const width=near ? (this.earliest<14?18:13) : this.danger ? 9 : 5;
++    const layers=near ? 11 : this.danger ? 9 : combat ? 4 : 3;
++    const width=near ? (this.earliest<14?19:13) : this.danger ? 9 : 5;
+     let start=0;
+     const beam=this.keep, choices=this.picks;
+     beam.length=0;beam.push(root);
+     let best=root;
+-    let still:Way|undefined=near?root:undefined;
+-    let fwd=still,rev=still;
+     for (let h=0;h<layers;h++) {
+-      const n=urgent && near ? (h<4?h+1:h===4?4:6) : near ? (h===0 ? 2 : h<4 ? 4 : 6) : 5;
++      const n=near ? (h===0 ? 2 : h<4 ? 4 : 6) : 5;
+       const list=this.work;
+       list.length=0;
+       this.out=h===0 ? choices : this.paths[h&1];
+-      let waiting:Way|undefined, forward:Way|undefined, reverse:Way|undefined;
+       for (let p=0;p<beam.length;p++) {
+         const b=beam[p];
+         const diff=wrap(atan2(this.gy-b.y,this.gx-b.x)-b.angle);
+@@ -1359,11 +1233,6 @@
+           if (j%3===2 && h>0 && !near && abs(steer)>.9) continue;
+           if (me.charging) steer=0;
+           const child=this.advance(b,steer,drive,start,n,list.length);
+-          if (!steer && !child.danger) {
+-            if (b===still && drive===0) waiting=child;
+-            if (b===fwd && drive===1) forward=child;
+-            if (b===rev && drive===-1) reverse=child;
+-          }
+           list.push(child);
+           if (me.charging && (start+n)*STEP<me.charging.left) break;
+         }
+@@ -1375,25 +1244,18 @@
+       if (best.danger || performance.now()>this.stop) break;
+       beam.length=0;
+       // Spread trajectories in position before filling in fine differences of heading.
+-      const ceiling=best.value+(near?1650:550);
++      const ceiling=best.value+550;
+       for (let pass=0; pass<2 && beam.length<width;pass++) {
+       for (const c of list) {
+         if (c.value>ceiling) break;
+         if (c.danger) break;
+         let distinct=true;
+         for (const w of beam) {
+-          if (sq(c.x-w.x)+sq(c.y-w.y)+sq((pass?24:12)*(c.angle-w.angle))<sq(h===0?(urgent?2.45:5):pass?(urgent&&h<4?6:9):urgent&&h<4?14:22)) {distinct=false;break;}
++          if (sq(c.x-w.x)+sq(c.y-w.y)+sq((pass?24:12)*(c.angle-w.angle))<sq(h===0?5:pass?10:23)) {distinct=false;break;}
+         }
+         if (distinct) beam.push(c);
+         if (beam.length>=width) break;
+       }
+-      }
+-      still=waiting;
+-      if (still && h<7 && !beam.includes(still)) beam.push(still);
+-      fwd=forward;rev=reverse;
+-      if (near && h<6) {
+-        if(fwd&&!beam.includes(fwd)) beam.push(fwd);
+-        if(rev&&!beam.includes(rev)) beam.push(rev);
+       }
+     }
+     return choices[best.first] || root;

@@ -1,0 +1,47 @@
+--- 第33版
++++ 第34版
+@@ -22,7 +22,9 @@
+   engage: 145,
+   lowAmmo: 300,
+   pickup: 0.08,
+-  trapTop: 0.08,
++  trapTop: 0.02,
++  quick: 0.35,
++  sealed: 0.6,
+   trapPow: 8,
+   spray: 0.08,
+   ammoCost: 0.5,
+@@ -1093,6 +1095,8 @@
+   AS = new Float32Array(MAXE * (DUEL + 1));
+ /** 照某条开法打，敌人 e 到第 k 步还活着的机会（他站着转过来的情形）。 */
+ const ALIVE = new Float32Array(MAXE * (DUEL + 1));
++/** 正在估的这一枪：敌人 e “来不及躲”的那一块。 */
++const RUSH = new Float32Array(MAXE);
+ /** 正在推演的那条开法：站进敌人 e 的枪口有多险、那一枪第几步出膛。 */
+ const RISK_BY = new Float32Array(MAXE),
+   RISK_AT = new Int16Array(MAXE);
+@@ -1752,7 +1756,8 @@
+       if (left > 0 || hit < 2 || this.mateLeft <= 0) continue;
+       this.mateLeft--;
+       const from = Math.max(1, Math.ceil(t0 / TICKS));
+-      if (this.trapped(e, from, this.lastStep, Math.min(K, far + 8))) bonus += P.mate * f.worth * (1 - far / 110);
++      // 核实过真没路的：四次里能中一次；还来不及躲的，三次里能中两次
++      if (this.trapped(e, from, this.lastStep, Math.min(K, far + 8))) bonus += Math.max(0, P.sealed * (0.4 + 0.6 * Math.min(1, RUSH[e] / 0.35)) * (1 - far / 160) - P.quick * RUSH[e]) * f.worth;
+     }
+     return bonus;
+   }
+@@ -3200,9 +3205,11 @@
+       const h0 = f.doomed,
+         h = hit / n,
+         h1 = Math.min(1, h0 + h);
+-      // 来不及躲的把握 + 把活路堵死的把握 + 碰上不会躲的
+-      let gain = rush / n + P.trapTop * (Math.pow(h1, P.trapPow) - Math.pow(h0, P.trapPow)) + this.spray * (0.4 * h + 0.2 * nat);
+-      if (f.friend) gain = rush / n + 0.25 * h;
++      // 来不及躲的把握 + 把活路堵死的把握 + 碰上不会躲的。
++      // 三块各值多少，是拿一万多枪的记录回归出来的：光看着来不及躲，十次有七次还是被躲开了
++      RUSH[e] = rush / n;
++      let gain = P.quick * RUSH[e] + P.trapTop * (Math.pow(h1, P.trapPow) - Math.pow(h0, P.trapPow)) + this.spray * (0.4 * h + 0.2 * nat);
++      if (f.friend) gain = RUSH[e] + 0.25 * h;
+       if (f.magnet > 0.3) gain = -0.05;
+       total += gain * f.worth;
+     }

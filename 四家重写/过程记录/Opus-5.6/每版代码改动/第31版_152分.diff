@@ -1,0 +1,580 @@
+--- 第30版
++++ 第31版
+@@ -6,7 +6,7 @@
+ //   3. 给每个敌人也推演几十种躲法，一枪能堵死其中多少种，就是这一枪值多少；
+ //   4. 把“活命、少冒险、往目标走、开枪收益”加起来，挑最好的一种，只执行开头 4 帧。
+ import { AbstractPlayer } from '../players/abstract-player.ts';
+-import { CONTEST_PROFILE, DEFENCES, RULES, SHELL_LIFETIME, SHELL_SPEED, WEAPONS } from '../rules.ts';
++import { ammoRefillInterval, CONTEST_PROFILE, DEFENCES, RULES, SHELL_LIFETIME, SHELL_SPEED, WEAPONS } from '../rules.ts';
+ import { magnetSteer } from '../magnet.ts';
+ import type { Decision, DecisionSegment, PlayerContext } from '../players/types.ts';
+ import type { BotContext } from './types.ts';
+@@ -58,6 +58,7 @@
+   few: 2,
+   first: 3,
+   taper: 0.6,
++  early: 1,
+   exact: 12,
+   beam: 0.5,
+   back: 1,
+@@ -65,10 +66,8 @@
+   aim: 1,
+   hush: 0.65,
+   press: 1,
+-  via: 12.5,
+-  roomy: 1,
+-  burst: 1,
+-  span: 12,
++  ram: 2.5,
++  prize: 0.6,
+   extra: 2.4,
+   reserve: 2.5,
+   sure: 1,
+@@ -198,8 +197,6 @@
+ };
+ const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v);
+ 
+-/** 小格地图每行多少个 32 位的字：左右各垫 64 列，再多两个字免得越界。 */
+-const STAND_W = 13;
+ // ───────────────────────── 迷宫 ─────────────────────────
+ class Maze {
+   readonly cols: number;
+@@ -215,8 +212,6 @@
+   /** 往死胡同里走多深（0 = 不在死胡同里）。 */
+   readonly trap: Uint8Array;
+ 
+-  /** 8 像素一格：车心能不能待在那儿（离墙太近的不行）。每行一串二进制位，左边垫 64 列空的。 */
+-  readonly standing: Int32Array;
+   constructor(map: BotContext['map']) {
+     const { cols, rows } = map;
+     const n = cols * rows;
+@@ -244,23 +239,6 @@
+       this.cell[id] = bits;
+       this.exits[id] = 4 - ((bits & 1) + ((bits >> 1) & 1) + ((bits >> 2) & 1) + (bits >> 3));
+     }
+-    this.standing = new Int32Array((rows * 8 + 1) * STAND_W);
+-    const shut = new Uint8Array((cols * 8 + 1) * (rows * 8 + 1));
+-    const block = (x1: number, y1: number, x2: number, y2: number) => {
+-      for (let j = Math.max(0, y1 * 8 - 1); j <= Math.min(rows * 8, y2 * 8 + 1); j++)
+-        for (let i = Math.max(0, x1 * 8 - 1); i <= Math.min(cols * 8, x2 * 8 + 1); i++) {
+-          const dx = i - clamp(i, x1 * 8, x2 * 8),
+-            dy = j - clamp(j, y1 * 8, y2 * 8);
+-          if (dx * dx + dy * dy < 1.5625) shut[j * (cols * 8 + 1) + i] = 1; // 10 像素以内
+-        }
+-    };
+-    for (let j = 0; j <= rows; j++)
+-      for (let i = 0; i <= cols; i++) {
+-        const bits = this.node[j * NC1 + i];
+-        if (bits & 2) block(i, j, i + 1, j);
+-        if (bits & 4) block(i, j, i, j + 1);
+-      }
+-    for (let j = 0; j <= rows * 8; j++) for (let i = 0; i <= cols * 8; i++) if (!shut[j * (cols * 8 + 1) + i]) this.standing[j * STAND_W + ((i + 64) >> 5)] |= 1 << ((i + 64) & 31);
+     this.dist = new Uint8Array(n * n).fill(255);
+     this.next = new Int16Array(n * n).fill(-1);
+     const queue = new Int16Array(n);
+@@ -1065,80 +1043,6 @@
+ /** 同样的距离，比平均好打几倍。 */
+ function softness(x: number, y: number, ux: number, uy: number, d: number): number {
+   return clamp(1 + P.back * (hitChance(x, y, ux, uy, d) / HIT_PX[Math.min(160, d | 0)] - 1), 0.4, 2.6);
+-}
+-
+-// ───────────────────────── 活路地图 ─────────────────────────
+-/**
+- * 以我为中心 64×64 个小格（每格 8 像素），每 2 步一层，从 2.4 秒后倒着推回现在：
+- * 哪些位置就算横着竖着都能挪，也已经躲不开天上的子弹了。逃生搜索碰到这种位置直接剪掉。
+- * 一行 64 格正好两个 32 位的字，整行一起算，一遍不到 0.1 毫秒。
+- */
+-const SIDE = 64,
+-  LAYERS = K / 2;
+-const LIVE_MAP = new Int32Array((LAYERS + 1) * SIDE * 2),
+-  STEP_MAP = new Int32Array((LAYERS + 1) * SIDE * 2);
+-const STILL = new Int32Array(SIDE * 2);
+-let GX0 = 0,
+-  GY0 = 0;
+-/** 第 t 层里离 (x,y) 不到 r 的小格划掉。 */
+-function strike(t: number, x: number, y: number, r: number): void {
+-  const cx = x / 8 - GX0,
+-    cy = y / 8 - GY0,
+-    q = r / 8;
+-  const j1 = Math.min(SIDE - 1, Math.floor(cy + q));
+-  for (let j = Math.max(0, Math.ceil(cy - q)); j <= j1; j++) {
+-    const h = Math.sqrt(q * q - (j - cy) * (j - cy));
+-    let a = Math.ceil(cx - h),
+-      b = Math.floor(cx + h);
+-    if (a < 0) a = 0;
+-    if (b > 63) b = 63;
+-    if (a > b) continue;
+-    const at = (t * SIDE + j) * 2;
+-    if (a < 32) LIVE_MAP[at] &= ~((-1 >>> (31 - ((b < 31 ? b : 31) - a))) << a);
+-    if (b > 31) {
+-      const s = a > 32 ? a - 32 : 0;
+-      LIVE_MAP[at + 1] &= ~((-1 >>> (31 - (b - 32 - s))) << s);
+-    }
+-  }
+-}
+-function onMap(map: Int32Array, t: number, x: number, y: number): boolean {
+-  const i = Math.round(x / 8) - GX0,
+-    j = Math.round(y / 8) - GY0;
+-  if (i < 0 || i > 63 || j < 0 || j > 63) return true;
+-  return ((map[(t * SIDE + j) * 2 + (i >> 5)] >>> (i & 31)) & 1) === 1;
+-}
+-/** 从最后一层倒着推：这一层没子弹、下一层挪得到活的地方，才算活。 */
+-function rewind(): void {
+-  for (let t = LAYERS; t >= 1; t--) {
+-    const from = t * SIDE * 2,
+-      to = from - SIDE * 2;
+-    const wide = (t & 1) === 1; // 一层只准横竖挪，一层准斜着挪，合起来差不多是圆的
+-    let ua = 0,
+-      ub = 0,
+-      va = LIVE_MAP[from],
+-      vb = LIVE_MAP[from + 1];
+-    let ha = va | (va << 1) | (va >>> 1) | (vb << 31),
+-      hb = vb | (vb << 1) | (va >>> 31) | (vb >>> 1);
+-    for (let j = 0; j < SIDE; j++) {
+-      const at = j * 2;
+-      const na = j < SIDE - 1 ? LIVE_MAP[from + at + 2] : 0,
+-        nb = j < SIDE - 1 ? LIVE_MAP[from + at + 3] : 0;
+-      const ga = na | (na << 1) | (na >>> 1) | (nb << 31),
+-        gb = nb | (nb << 1) | (na >>> 31) | (nb >>> 1);
+-      const da = ha | ua | (wide ? ga : na),
+-        db = hb | ub | (wide ? gb : nb);
+-      STEP_MAP[from + at] = da;
+-      STEP_MAP[from + at + 1] = db;
+-      LIVE_MAP[to + at] &= da;
+-      LIVE_MAP[to + at + 1] &= db;
+-      ua = wide ? ha : va;
+-      ub = wide ? hb : vb;
+-      va = na;
+-      vb = nb;
+-      ha = ga;
+-      hb = gb;
+-    }
+-  }
+ }
+ 
+ // ───────────────────────── 推演用的大数组 ─────────────────────────
+@@ -1335,6 +1239,10 @@
+   camo: boolean;
+   power: string | null;
+   shots: number;
++  /** 连发、散射在手：再开一枪快得多、更难躲。 */
++  brisk: number;
++  /** 开过一枪以后，每一步又开一枪的机会。 */
++  again: number;
+   pinned: number;
+   cell: number;
+   path: number;
+@@ -1448,15 +1356,11 @@
+     const danger = this.relevantCount + this.homers.length + this.beams.length > 0;
+     // 上一次想完还是每条都会死，或者原来的打算现在会死：先花时间找活路，别的往后排
+     let saved = 0;
+-    this.charted = 0;
+     if (P.escape > 0 && danger) {
+       let bad = this.doomed;
+-      this.hitAt = 99;
+-      if (this.hasKeep) {
++      if (!bad && this.hasKeep && P.early > 0) {
+         this.recall(0, elapsedTicks);
+-        const hit = this.roll(0, me.x, me.y, c0, s0, o, true);
+-        bad = hit < K;
+-        if (bad) this.hitAt = hit;
++        bad = this.roll(0, me.x, me.y, c0, s0, o) < K;
+       }
+       if (bad) saved = this.rescue(0, me.x, me.y, c0, s0, begun + P.first);
+     }
+@@ -1477,6 +1381,8 @@
+     this.burst = this.quickMode === 2 ? Math.max(0, this.burstValue(o)) : 0;
+     this.readyAt = armed && !boom ? cool / TICKS : 999;
+     this.gun = armed ? 1 : 0;
++    this.punch = me.power === 'rapid' || me.power === 'scatter' ? 1.4 : 1;
++    this.again = me.ammo + me.powerShots <= 1 && !infinite ? 14 + Math.ceil(ammoRefillInterval(o.match.elapsed) / SDT / 2) : me.power === 'rapid' ? 4 : 14;
+     // 剩的时间越少，命越不值钱：到点还没分出胜负，活着也没有分
+     const left = Math.max(1, ROUND - o.match.elapsed);
+     const worth = P.tau > 0 ? (1 - Math.exp(-left / P.tau)) / (1 - Math.exp(-ROUND / P.tau)) : 1;
+@@ -1554,7 +1460,6 @@
+       let live = 0;
+       for (let p = 0; p < plan; p++) if (DEAD[p] >= K) live++;
+       if (live <= P.few) {
+-        this.hitAt = DEAD[bestPlan] < K ? DEAD[bestPlan] : 99;
+         const rows = this.rescue(plan, me.x, me.y, c0, s0, Math.max(begun + this.budget + (DEAD[bestPlan] < K ? P.extra : 0), performance.now() + 0.8));
+         for (let q = 0; q < rows; q++) {
+           consider(plan, -1, 0);
+@@ -1867,125 +1772,16 @@
+     return bonus;
+   }
+   private lastStep = 0;
+-  /** 活路地图这次决策画过没有：0 没画，1 画了，-1 画了但说我已经没路（那就不信它）。 */
+-  private charted = 0;
+-  /** 画活路地图：以 (x,y) 为中心，够得着我的子弹、地雷、光束都算进去。 */
+-  private chart(x: number, y: number): void {
+-    GX0 = Math.round(x / 8) - 32;
+-    GY0 = Math.round(y / 8) - 32;
+-    const S = this.maze!.standing,
+-      most = ROWS * 8;
+-    const o = (GX0 + 64) >> 5,
+-      bit = (GX0 + 64) & 31;
+-    for (let j = 0; j < SIDE; j++) {
+-      const row = GY0 + j;
+-      let a = 0,
+-        b = 0;
+-      if (row >= 0 && row <= most) {
+-        const p = row * STAND_W + o;
+-        a = bit ? (S[p] >>> bit) | (S[p + 1] << (32 - bit)) : S[p];
+-        b = bit ? (S[p + 1] >>> bit) | (S[p + 2] << (32 - bit)) : S[p + 1];
+-      }
+-      STILL[j * 2] = a;
+-      STILL[j * 2 + 1] = b;
+-    }
+-    for (let t = 0; t <= LAYERS; t++) LIVE_MAP.set(STILL, t * SIDE * 2);
+-    for (let k = Math.max(1, this.safeUntil + 1); k <= K; k++) {
+-      const first = k * MAXB,
+-        t = (k + 1) >> 1;
+-      for (let i = first, end = first + NEAR_N[k]; i < end; i++) strike(t, NEAR_X[i], NEAR_Y[i], P.via);
+-    }
+-    for (const m of this.mines) {
+-      if (Math.abs(m.x - x) > 290 || Math.abs(m.y - y) > 290) continue;
+-      for (let t = Math.max(1, Math.ceil(m.armIn / SDT / 2)); t <= LAYERS && t * 2 * SDT < m.life; t++) strike(t, m.x, m.y, 18);
+-    }
+-    for (const h of this.beams) {
+-      const t = (h.step + 1) >> 1;
+-      if (t > LAYERS) continue;
+-      for (let i = h.from; i + 1 < h.path.length; i++) {
+-        const a = h.path[i],
+-          b = h.path[i + 1];
+-        const l = Math.hypot(b.x - a.x, b.y - a.y),
+-          n = Math.ceil(l / 7);
+-        for (let q = 0; q <= n; q++) {
+-          const bx = a.x + ((b.x - a.x) * q) / Math.max(1, n),
+-            by = a.y + ((b.y - a.y) * q) / Math.max(1, n);
+-          if (Math.abs(bx - x) < 260 && Math.abs(by - y) < 260) strike(t, bx, by, P.via - 2.7 + h.radius);
+-        }
+-      }
+-    }
+-    rewind();
+-    this.charted = onMap(STEP_MAP, 1, x, y) ? 1 : -1;
+-  }
+-  /** 第 s 步停在 (x,y)，四周有几格也是活的。 */
+-  private around(s: number, x: number, y: number): number {
+-    const t = (s + 1) >> 1;
+-    return (onMap(LIVE_MAP, t, x - 8, y) ? 1 : 0) + (onMap(LIVE_MAP, t, x + 8, y) ? 1 : 0) + (onMap(LIVE_MAP, t, x, y - 8) ? 1 : 0) + (onMap(LIVE_MAP, t, x, y + 8) ? 1 : 0);
+-  }
+-  private prune = false;
+-  /** 我现在的打算第几步会挨打：越近，头几步越要细搜。 */
+-  private hitAt = 99;
+   /** 找活路：一遍没找到就换个次序、放宽名额再找，直到到点。路线写进第 plan 行起，返回写了几条。 */
+   private rescue(plan: number, x: number, y: number, c: number, s: number, stop: number): number {
+     let rows = 0;
+-    if (P.via > 0 && !this.charted) this.chart(x, y);
+-    for (let go = 0; go < 6 && plan + rows < MAXP - 8; go++) {
+-      this.prune = this.charted > 0 && go < 5;
+-      rows += this.escape(plan + rows, x, y, c, s, stop, Math.min(56, P.escape + go * 8), P.burst > 0 && (go & 1) === (this.hitAt <= 18 ? 0 : 1));
+-      if (this.reached >= K || performance.now() > stop - 0.3) break;
++    for (let go = 0; go < 5 && plan + rows < MAXP - 8; go++) {
++      rows += this.escape(plan + rows, x, y, c, s, stop, Math.min(56, P.escape + go * 8));
++      if (this.reached >= K || performance.now() > stop - 0.4) break;
+     }
+     return rows;
+   }
+-  /**
+-   * 细搜一小段：从 from 里的落点出发，先用一种操作，走到任意一步换成另一种，一直走到第 step+span 步。
+-   * 贴脸躲子弹差的往往就是“早一步还是晚一步回正”，按固定节拍换操作的搜索找不到。
+-   */
+-  private squeeze(from: number[], step: number, span: number, hazards: boolean, stop: number, room: number): number[] {
+-    const out: number[] = [];
+-    this.seen.clear();
+-    const many = from.length > 1;
+-    const turn = Math.floor(this.rand() * 8);
+-    for (const n of from) {
+-      for (let q = 0; q < 8; q++) {
+-        const m1 = LEAD[(q + turn) % 8];
+-        let at = n;
+-        for (let i = 1; i <= span; i++) {
+-          at = this.branch(at, m1, 1, step + i - 1, 0, hazards);
+-          if (at < 0) break;
+-          if (i === span) {
+-            out.push(at);
+-            break;
+-          }
+-          if (many && (i & 1) === 1) continue;
+-          for (const m2 of FOLLOW[m1]) {
+-            if (this.nodes >= XMAX - 40) return out;
+-            const id = this.branch(at, m2, span - i, step + i, 4, hazards);
+-            if (id >= 0) out.push(id);
+-          }
+-          if (performance.now() > stop) return out;
+-        }
+-      }
+-      if (out.length >= room) break;
+-    }
+-    return out;
+-  }
+-  /** 落点太多就挑四周也活得了的，剩下的随便抽，凑够 room 个。 */
+-  private thin(list: number[], at: number, room: number): number[] {
+-    if (list.length <= room) return list;
+-    const good: number[] = [],
+-      rest: number[] = [];
+-    const jump = list.length / room;
+-    for (let i = 0; i < list.length; i++) {
+-      const id = list[i];
+-      if (this.prune && this.around(at, XX[id], XY[id]) < 3) rest.push(id);
+-      else good.push(id);
+-    }
+-    const pool = good.length >= room ? good : good.concat(rest);
+-    const step = Math.max(jump * (pool.length / list.length), 1);
+-    const out: number[] = [];
+-    for (let q = this.rand() * step; q < pool.length && out.length < room; q += step) out.push(pool[q | 0]);
+-    return out;
+-  }  /** 刚才那遍逃生搜索最远活到第几步。 */
++  /** 刚才那遍逃生搜索最远活到第几步。 */
+   private reached = 0;
+   private seen = new Set<number>();
+   /** 从第 n 个节点用第 m 种操作走 L 步（从第 step 步起），活着就记成新节点。返回新节点号，-1 = 会死或者重复。 */
+@@ -2028,12 +1824,8 @@
+         if (step + k > this.safeUntil && dx * dx + dy * dy < 1100 && touches(dx, dy, pc, ps, 1.2)) return -1;
+       }
+     }
+-    if (this.prune) {
+-      const at = step + L;
+-      if (!onMap(at & 1 ? STEP_MAP : LIVE_MAP, (at + 1) >> 1, px, py)) return -1;
+-    }
+     if (wide > 0) {
+-      const key = ((px / wide) | 0) * 40009 + ((py / wide) | 0) * 131 + Math.round((Math.atan2(ps, pc) + 4) * (wide < 5 ? 5 : 3));
++      const key = ((px / wide) | 0) * 40009 + ((py / wide) | 0) * 131 + Math.round((Math.atan2(ps, pc) + 4) * 3);
+       if (this.seen.has(key)) return -1;
+       this.seen.add(key);
+     }
+@@ -2084,7 +1876,7 @@
+    * 逐层搜索逃生路线：眼前的 0.4 秒每 0.1 秒换一次操作，往后放粗。每层留下几十个分得开的落点。
+    * 把活到最后（或活得最久）的几条写进第 plan 行起，头一个动作各不相同。返回写了几条。
+    */
+-  private escape(plan: number, x: number, y: number, c: number, s: number, stop: number, cap: number, close: boolean): number {
++  private escape(plan: number, x: number, y: number, c: number, s: number, stop: number, cap: number): number {
+     const hazards = this.beams.length > 0 || this.mines.length > 0;
+     this.reached = 0;
+     this.nodes = 1;
+@@ -2097,27 +1889,14 @@
+     if (chase) (XH[0] = chase.x), (XH[1] = chase.y), (XH[2] = chase.ux), (XH[3] = chase.uy);
+     let front: number[] = [0];
+     let step = 0,
+-      late = false,
+-      mends = 0;
+-    // 每层留下的落点，走不通时退回去用
+-    const trail: { step: number; nodes: number[] }[] = [{ step: 0, nodes: front }];
+-    const best: { step: number; nodes: number[] } = { step: 0, nodes: front };
+-    if (close) {
+-      const span = clamp(this.hitAt + 2, 6, 14);
+-      const out = this.squeeze(front, 0, span, hazards, stop, 120);
+-      if (out.length) {
+-        step = span;
+-        front = this.thin(out, step, cap);
+-        trail.push({ step, nodes: front });
+-      }
+-    }
+-    while (step < K && !late) {
+-      const L = Math.min(K - step, step < 12 ? 3 : step < 16 ? 4 : step < 28 ? 6 : step < 36 ? 8 : 9);
++      layer = 0,
++      late = false;
++    for (; step < K && !late; layer++) {
++      const L = Math.min(K - step, layer < LAYER.length ? LAYER[layer] : 9);
+       this.seen.clear();
+       const turn = Math.floor(this.rand() * 9);
+       const wide = step < 12 ? 4 : 8;
+-      const next: number[] = [],
+-        spare: number[] = [];
++      const next: number[] = [];
+       const room = step >= 45 ? cap * P.taper * P.taper : step >= 22 ? cap * P.taper : cap;
+       for (let q = 0; q < 9 && !late; q++)
+         for (let i = 0; i < front.length; i++) {
+@@ -2127,41 +1906,14 @@
+             break;
+           }
+           const id = this.branch(front[i], (q * 4 + i * 2 + turn) % 9, L, step, wide, hazards);
+-          if (id < 0) continue;
+-          // 四周也活得了的落点先留下，贴着死地边上的放在后面补位
+-          if (this.prune && P.roomy > 0 && this.around(step + L, XX[id], XY[id]) < P.roomy) spare.push(id);
+-          else next.push(id);
++          if (id >= 0) next.push(id);
+         }
+-      for (let i = 0; i < spare.length && next.length < room; i++) next.push(spare[i]);
+-      if (next.length) {
+-        front = next;
+-        step += L;
+-        trail.push({ step, nodes: front });
+-        continue;
+-      }
+-      if (step > best.step) (best.step = step), (best.nodes = front);
+-      // 走不通：退回到出事前十来步的那一层，从那儿细搜
+-      if (P.burst <= 0 || late || mends >= 3 || this.nodes >= XMAX - 200) break;
+-      mends++;
+-      let fixed = false;
+-      const crash = step + L;
+-      for (let t = trail.length - 1; t >= 0 && !fixed && !late; t--) {
+-        const at = trail[t];
+-        if (at.step > crash - 8 || (t === 0 && close)) continue;
+-        const span = Math.min(P.span, K - at.step);
+-        const out = this.squeeze(at.nodes, at.step, span, hazards, stop, cap);
+-        if (performance.now() > stop) late = true;
+-        if (!out.length || at.step + span <= step) continue;
+-        fixed = true;
+-        trail.length = t + 1;
+-        step = at.step + span;
+-        front = this.thin(out, step, cap);
+-        trail.push({ step, nodes: front });
+-      }
+-      if (!fixed) break;
+-    }
+-    if (step < best.step) (step = best.step), (front = best.nodes);
+-    this.reached = step;    if (!step) return 0;
++      if (!next.length) break;
++      front = next;
++      step += L;
++      this.reached = step;
++    }
++    if (!step) return 0;
+     let rows = 0,
+       used = 0;
+     for (let i = front.length - 1; i >= 0 && rows < 5; i--) {
+@@ -2276,6 +2028,9 @@
+   }
+   private close: number[] = [];
+   private life = 1;
++  /** 自己手里是连发、散射时，近处更容易打中；开完一枪隔几步能再开。 */
++  private punch = 1;
++  private again = 14;
+   /**
+    * 照第 plan 条开，接下来 1 秒里和近处的敌人对枪，谁先对准、谁先进射程。
+    * ready = 我第几步起能开火。返回预期得分：打中他的机会减去被他打中的机会。
+@@ -2324,7 +2079,7 @@
+             const along = -(dx * mc + dy * ms),
+               side = dx * ms - dy * mc;
+             if (along > 0 && side < 12 && side > -12) {
+-              mine = P.back > 0 ? hitChance(ex, ey, -dx / d, -dy / d, d) : HIT_PX[d | 0];
++              mine = Math.min(1, this.punch * (P.back > 0 ? hitChance(ex, ey, -dx / d, -dy / d, d) : HIT_PX[d | 0]));
+               if (mine <= mineBest && k !== shotAt) mine = 0;
+             }
+           }
+@@ -2337,8 +2092,8 @@
+             }
+             // 他在躲子弹，或者我已经先开了一枪：炮口没对准的话，还手的机会要打折
+             if ((f.busy || (shotAt > 0 && k > shotAt)) && dx * f.c + dy * f.s < 0.97 * d) now *= P.hush;
+-            theirs = Math.max(0, now - fired) + fired * 0.06;
+-            if (theirs > 0.004) theirs *= P.back > 0 ? hitChance(x, y, dx / d, dy / d, d) : HIT_PX[d | 0];
++            theirs = Math.max(0, now - fired) + fired * f.again;
++            if (theirs > 0.004) theirs *= Math.min(1, f.brisk * (P.back > 0 ? hitChance(x, y, dx / d, dy / d, d) : HIT_PX[d | 0]));
+           }
+           if (mine === 0 && theirs < 0.0015) continue;
+           if (!clearLine(ex, ey, x, y)) continue;
+@@ -2388,7 +2143,7 @@
+       }
+       const back = Math.min(this.ownHit(plan, QUICK + i, dead), this.pinnedHit(plan, Math.ceil(shot.ticks / TICKS)));
+       const gain = shot.value * Math.pow(P.aimDecay, shot.ticks / TICKS);
+-      const after = (fight ? this.duel(plan, Math.min(dead, back), shot.ticks / TICKS + 14, Math.max(1, Math.ceil(shot.ticks / TICKS))) : 0) - this.danger();
++      const after = (fight ? this.duel(plan, Math.min(dead, back), shot.ticks / TICKS + this.again, Math.max(1, Math.ceil(shot.ticks / TICKS))) : 0) - this.danger();
+       if (back < dead) {
+         DEAD[plan] = back;
+         SCORE[plan] = this.judge(plan, back, o) + gain + after;
+@@ -2400,7 +2155,7 @@
+     const row = this.quickRow(o, ST[plan * K], TH[plan * K]);
+     if (row < 0) return;
+     const back = Math.min(this.ownHit(plan, row, dead), this.pinnedHit(plan, 1));
+-    const with_ = (back < dead ? this.judge(plan, back, o) + BONUS[plan] : base) + this.quickV[row] + (fight ? this.duel(plan, Math.min(dead, back), 15, 1) : 0) - this.danger();
++    const with_ = (back < dead ? this.judge(plan, back, o) + BONUS[plan] : base) + this.quickV[row] + (fight ? this.duel(plan, Math.min(dead, back), 1 + this.again, 1) : 0) - this.danger();
+     if (with_ > SCORE[plan]) {
+       SCORE[plan] = with_;
+       FIRE[plan] = this.quickV[row];
+@@ -2414,8 +2169,9 @@
+     const segments: DecisionSegment[] = [];
+     let use = false;
+     if (me.kit) {
+-      if (me.kit.type === 'aegis') use = dead <= 4;
+-      else if (me.kit.type === 'magnet') use = dead <= 14 || this.foes.some((f) => !f.friend && f.path < 170);
++      const prey = (reach: number) => this.foes.some((f) => !f.friend && !f.camo && f.aegis <= 0 && f.magnet <= 0 && f.path < reach);
++      if (me.kit.type === 'aegis') use = dead <= 4 || (P.ram > 0 && this.gun > 0 && prey(200));
++      else if (me.kit.type === 'magnet') use = dead <= 14 || prey(190);
+       else use = dead <= 20 || this.foes.some((f) => !f.friend && f.path < 260);
+     }
+     if (shot) {
+@@ -2588,6 +2344,8 @@
+         camo: t.camo !== undefined,
+         power: t.power,
+         shots: t.powerShots,
++        brisk: t.power === 'rapid' || t.power === 'scatter' ? 1.4 : 1,
++        again: t.ammo + t.powerShots <= 1 && o.match.elapsed < 70 ? 0.01 : t.power === 'rapid' ? 0.2 : 0.06,
+         pinned: t.charging ? t.charging.left : 0,
+         cell,
+         path: pathLength(me.x, me.y, cell, t.x, t.y),
+@@ -2611,7 +2369,7 @@
+     for (let rank = 0; rank < order.length; rank++) {
+       const e = order[rank];
+       const f = this.foes[e];
+-      f.worth = f.friend ? -1.6 : 1 + 0.6 / Math.max(1, rivals);
++      f.worth = f.friend ? -1.6 : 1 + P.prize / Math.max(1, rivals);
+       // 最后一个对手：打掉他连本带利 3 分，扣掉“现在这样本来就能指望的分”
+       if (!f.friend && rivals === 1 && P.final > 0) f.worth = 3 - 1.8 * (1 - Math.exp(-Math.max(0, ROUND - o.match.elapsed) / 30));
+       if (f.shield) f.worth *= 0.35;
+@@ -2944,7 +2702,20 @@
+       this.goalWeight = 0;
+     }
+     this.watch = target && target.path < 420 ? target : null;
+-    if (me.aegis && me.aegis > 0.6) this.goalWant = Math.min(this.goalWant, 80);
++    const armour = Math.max(me.aegis ?? 0, me.magnet ?? 0);
++    if (target && P.ram > 0) {
++      const his = Math.max(target.aegis, target.magnet);
++      if (armour > 0.6 && his <= 0 && !target.camo && target.path < 80 + armour * 100 && (me.ammo > 0 || me.powerShots > 0)) {
++        // 刀枪不入的这几秒：贴上去打，道具先不捡
++        this.goalWant = 30;
++        this.goalWeight = P.goal * P.ram;
++        return;
++      }
++      if (his > 0.3 && armour <= 0.3 && target.path < 330) {
++        this.goalWant = 330;
++        this.goalWeight = P.goal * 1.5;
++      }
++    }
+     // 道具
+     let bestGain = 0;
+     for (const p of o.powerups) {
+@@ -3387,8 +3158,8 @@
+       const mm = m * this.gun;
+       const good = 0.27 * mm * (1 - hh) * f.worth,
+         bad = 0.3 * hh * (1 - mm) * this.life;
+-      if (good > 0.01) total += g * good * softness(fx, fy, dx / d, dy / d, d);
+-      if (bad > 0.01) total -= g * bad * softness(x, y, -dx / d, -dy / d, d);
++      if (good > 0.01) total += g * good * this.punch * softness(fx, fy, dx / d, dy / d, d);
++      if (bad > 0.01) total -= g * bad * f.brisk * softness(x, y, -dx / d, -dy / d, d);
+     }
+     return total;
+   }
+@@ -3473,7 +3244,7 @@
+     if (me.powerShots > 0) return 0.04;
+     const a = me.ammo;
+     const base = a >= 8 ? 0.002 : a === 7 ? 0.004 : a === 6 ? 0.007 : a === 5 ? 0.012 : a === 4 ? 0.022 : a === 3 ? 0.04 : a === 2 ? 0.08 : 0.14;
+-    const refill = Math.max(0.5, 2 - Math.floor(o.match.elapsed / 20) * 0.5) / 2;
++    const refill = ammoRefillInterval(o.match.elapsed) / 2;
+     return P.ammoCost * base * refill * (a <= 4 ? P.reserve : 1);
+   }
+   /** 当前折线当作一枪：从第 t0 帧飞出，扫过所有车的推演，做记号。 */
+@@ -3779,20 +3550,9 @@
+   POSE_LOSS = new Float64Array(40);
+ const NEARB = new Int16Array(40);
+ /** 逃生搜索的节点：位置、朝向、从哪来、用的哪种操作。 */
+-/** 操作编号 = 转向 + 1 + 3×(油门 + 1)。细搜时先用哪一种，之后可以换成哪几种。 */
+-const LEAD = [6, 8, 0, 2, 7, 1, 3, 5];
+-const FOLLOW: readonly (readonly number[])[] = [
+-  [1, 2, 4],
+-  [0, 2, 4],
+-  [1, 0, 4],
+-  [1, 7, 0, 6],
+-  [],
+-  [1, 7, 2, 8],
+-  [7, 8, 4],
+-  [6, 8, 4],
+-  [7, 6, 4],
+-];
+-const XMAX = 4000;
++/** 逃生搜索每层走几步，加起来是 K。 */
++const LAYER = [3, 3, 3, 3, 4, 6, 6, 8, 9, 9, 9, 9];
++const XMAX = 1600;
+ const XH = new Float32Array(XMAX * 4);
+ const XX = new Float32Array(XMAX),
+   XY = new Float32Array(XMAX),

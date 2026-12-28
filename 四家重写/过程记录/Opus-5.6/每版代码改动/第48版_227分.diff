@@ -1,0 +1,45 @@
+--- 第47版
++++ 第48版
+@@ -13,14 +13,14 @@
+ 
+ /** 可调的数。 */
+ const P = {
+-  budget: 4.8,
+-  death: 2.4,
++  budget: 4.7,
++  death: 2.5,
+   deathDecay: 0.985,
+-  near: 0.145,
+-  risk: 3.1,
+-  goal: 0.095,
++  near: 0.15,
++  risk: 2.9,
++  goal: 0.085,
+   goalMany: 0.122,
+-  engage: 115,
++  engage: 108,
+   engageMany: 148,
+   lowAmmo: 300,
+   pickup: 0.072,
+@@ -47,10 +47,10 @@
+   look: 9,
+   mate: 0.5,
+   tau: 40,
+-  stance: 1,
++  stance: 0.9,
+   swarm: 0.007,
+   slow: 2.6,
+-  race: 1.25,
++  race: 1.7,
+   swing: 0.06,
+   chase: 3,
+   press: 1,
+@@ -2727,7 +2727,7 @@
+       if (P.chase > 0 && target.path < 300 && !target.shield && target.aegis <= 0 && target.magnet <= 0 && !target.camo && me.cooldown < P.ready && (me.ammo >= 2 || me.powerShots > 0)) {
+         const off = Math.abs(wrap(this.lookAt(target.x, target.y, me.x, me.y) - target.a));
+         let go = off > P.turned || (target.busy && off > 0.3);
+-        if (!go && P.press > 0 && target.path < 190) {
++        if (!go && crowd && P.press > 0 && target.path < 190) {
+           // 我的子弹正在他身边乱弹，他得先顾着躲：跟着子弹压上去
+           let mine = 0;
+           for (const b of o.bullets) if (b.owner === me.id && Math.hypot(b.x - target.x, b.y - target.y) < 110) mine++;

@@ -1,0 +1,151 @@
+--- 第8版
++++ 第9版
+@@ -6,7 +6,7 @@
+ //   3. 给每个敌人也推演几十种躲法，一枪能堵死其中多少种，就是这一枪值多少；
+ //   4. 把“活命、少冒险、往目标走、开枪收益”加起来，挑最好的一种，只执行开头 4 帧。
+ import { AbstractPlayer } from '../players/abstract-player.ts';
+-import { CONTEST_PROFILE, DEFENCES, SHELL_LIFETIME, SHELL_SPEED, WEAPONS } from '../rules.ts';
++import { CONTEST_PROFILE, DEFENCES, RULES, SHELL_LIFETIME, SHELL_SPEED, WEAPONS } from '../rules.ts';
+ import { magnetSteer } from '../magnet.ts';
+ import type { Decision, DecisionSegment, PlayerContext } from '../players/types.ts';
+ import type { BotContext } from './types.ts';
+@@ -43,6 +43,8 @@
+   corner: 0.15,
+   look: 9,
+   mate: 0.4,
++  tau: 40,
++  rush: 45,
+ };
+ 
+ // ───────────────────────── 常数 ─────────────────────────
+@@ -60,6 +62,7 @@
+ const CM = Math.cos(2.5 * TURN),
+   SM = Math.sin(2.5 * TURN);
+ const ARC = Math.sin(2 * TURN) / Math.sin(TURN / 2);
++const ROUND = RULES.roundDuration;
+ const MAXB = 200;
+ const MAXP = 200;
+ const M = 44; // 每个敌人的推演条数
+@@ -1135,7 +1138,11 @@
+     this.hasKeep = false;
+     this.targetId = -1;
+     this.lastTick = 0;
+-  }
++    this.trim = 0;
++  }
++  /** 机器慢的时候自动少想一点：每次超过 7 毫秒就把预算收紧，之后慢慢放开。 */
++  private trim = 0;
++  private budget = P.budget;
+ 
+   // 自己的随机数，和引擎无关，够散就行。
+   private rand(): number {
+@@ -1153,7 +1160,11 @@
+     setMaze(this.maze);
+     const elapsedTicks = this.lastTick ? context.tick - this.lastTick : 0;
+     this.lastTick = context.tick;
+-    return this.think(o, begun, elapsedTicks);
++    this.budget = P.budget - this.trim;
++    const decision = this.think(o, begun, elapsedTicks);
++    const took = performance.now() - begun;
++    this.trim = took > 7 ? Math.min(2.4, this.trim + (took > 9 ? 0.6 : 0.25)) : Math.max(0, this.trim - 0.012);
++    return decision;
+   }
+ 
+   private think(o: BotContext, begun: number, elapsedTicks: number): Decision {
+@@ -1187,7 +1198,10 @@
+     this.quickMode = !rivals || cool > TICKS ? 0 : boom ? 2 : armed ? 1 : 0;
+     this.burst = this.quickMode === 2 ? Math.max(0, this.burstValue(o)) : 0;
+     this.readyAt = armed && !boom ? cool / TICKS : 999;
+-    this.life = me.shield ? 0.4 : 1;
++    // 剩的时间越少，命越不值钱：到点还没分出胜负，活着也没有分
++    const left = Math.max(1, ROUND - o.match.elapsed);
++    const worth = P.tau > 0 ? (1 - Math.exp(-left / P.tau)) / (1 - Math.exp(-ROUND / P.tau)) : 1;
++    this.life = (me.shield ? 0.4 : 1) * worth;
+     this.spray = P.spray * (0.25 + 0.75 * Math.exp(-o.match.elapsed / 35));
+     const shots = armed && rivals && !boom ? this.scanShots(o, cool, begun) : [];
+     this.shots = shots;
+@@ -1258,7 +1272,7 @@
+     }
+     // 随机开法；都会死就多试一些
+     while (plan < MAXP - 1 && (count < P.plans || DEAD[bestPlan] < K)) {
+-      if ((plan & 3) === 0 && performance.now() - begun > P.budget) break;
++      if ((plan & 3) === 0 && performance.now() - begun > this.budget) break;
+       if (this.rand() < 0.35) this.mutate(plan, bestPlan);
+       else this.randomPlan(plan);
+       consider(plan, -1, 0);
+@@ -1282,10 +1296,10 @@
+         let loss = 1;
+         for (let q = 0; q < poses; q++) if (POSE_KEY[q] === key) loss = POSE_LOSS[q];
+         if (loss > 0) {
+-          if (poses >= P.look || (poses > 2 && performance.now() - begun > P.budget + 0.7)) {
++          if (poses >= P.look || (poses > 2 && performance.now() - begun > this.budget + 0.7)) {
+             loss = poses ? Math.min(-0.3 * P.flex, sum / poses) : 0;
+           } else {
+-            loss = P.flex * (this.flexOf(at, FLEX_AT) - 1) - P.corner * this.corner;
++            loss = (P.flex * (this.flexOf(at, FLEX_AT) - 1) - P.corner * this.corner) * this.life;
+             POSE_KEY[poses] = key;
+             POSE_LOSS[poses++] = loss;
+             sum += loss;
+@@ -1304,7 +1318,7 @@
+       bestPlan = 0;
+       for (let p = 1; p < total; p++) if (SCORE[p] > SCORE[bestPlan]) bestPlan = p;
+       if (CHECKED[bestPlan] === this.checkStamp) break;
+-      if (pass > 1 && performance.now() - begun > P.budget + 1) break;
++      if (pass > 1 && performance.now() - begun > this.budget + 1) break;
+       CHECKED[bestPlan] = this.checkStamp;
+       this.account(bestPlan, this.roll(bestPlan, me.x, me.y, c0, s0, o, true), o);
+     }
+@@ -2296,8 +2310,14 @@
+       this.goalX = target.x;
+       this.goalY = target.y;
+       // 快到时间了还没分出胜负，等着没有分：靠近点打
+-      this.goalWant = me.ammo <= 2 && time < 70 ? P.lowAmmo : time > 85 ? P.late : P.engage;
++      this.goalWant = me.ammo <= 2 && time < 70 ? P.lowAmmo : time > 85 && P.rush <= 0 ? P.late : P.engage;
+       this.goalWeight = P.goal;
++      const left = ROUND - time;
++      if (left < P.rush) {
++        const hurry = clamp(1 - (left - 10) / Math.max(1, P.rush - 10), 0, 1);
++        this.goalWant = Math.min(this.goalWant, P.engage * (1 - hurry));
++        this.goalWeight = P.goal * (1 + 1.5 * hurry);
++      }
+     } else {
+       this.goalCell = myCell;
+       this.goalX = me.x;
+@@ -2655,8 +2675,8 @@
+     const me = o.self;
+     let score = 0;
+     if (dead < 999) score -= P.death * Math.pow(P.deathDecay, dead) * this.life;
+-    score -= P.near * this.planNear;
+-    score -= P.risk * this.planRisk;
++    score -= P.near * this.planNear * this.life;
++    score -= P.risk * this.planRisk * this.life;
+     const end = plan * W + Math.min(K, dead);
+     const mid = plan * W + Math.min(K >> 1, dead);
+     score += this.goalWeight * (0.6 * this.potential(PX[end], PY[end]) + 0.4 * this.potential(PX[mid], PY[mid]));
+@@ -2892,7 +2912,7 @@
+     const N = 60;
+     const offset = this.rand() * ((2 * Math.PI) / N);
+     for (let i = 0; i < N; i++) {
+-      if ((i & 7) === 7 && performance.now() - begun > P.budget * 0.6) break;
++      if ((i & 7) === 7 && performance.now() - begun > this.budget * 0.6) break;
+       test(offset + (((i * 7) % N) * 2 * Math.PI) / N);
+     }
+     // 边开边转：不用停下来瞄
+@@ -2901,7 +2921,7 @@
+         s0 = Math.sin(me.angle);
+       for (const s of [1, -1])
+         for (const t of [1, -1]) {
+-          if (performance.now() - begun > P.budget * 0.6) break;
++          if (performance.now() - begun > this.budget * 0.6) break;
+           px = me.x;
+           py = me.y;
+           pc = c0;
+@@ -2928,7 +2948,7 @@
+     if (P.mate > 0 && me.powerShots <= 0) {
+       let tried = 0;
+       for (const s of found) {
+-        if (tried >= 12 || this.mateLeft <= 1 || performance.now() - begun > P.budget * 0.7) break;
++        if (tried >= 12 || this.mateLeft <= 1 || performance.now() - begun > this.budget * 0.7) break;
+         tried++;
+         const base = this.gainOf(o, s.x, s.y, s.angle, s.ticks);
+         if (base <= 0) continue;

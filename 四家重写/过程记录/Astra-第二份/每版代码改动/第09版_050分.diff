@@ -1,0 +1,226 @@
+--- 第8版
++++ 第9版
+@@ -232,6 +232,9 @@
+   private heat = new Float32Array(40*20);
+   private hazards = Array.from({length: MAX + 1}, () => new Slice());
+   private beams: Line[] = [];
++  private crossfire: Line[] = [];
++  private sensedFrag?: Shell;
++
+   private earliest = 99;
+   private danger = 0;
+   private incoming = 0;
+@@ -510,12 +513,16 @@
+     this.incoming = 99;
+     this.density = 0;
+     this.beams.length = 0;
++    this.crossfire.length=0;
++    this.sensedFrag=undefined;
+     for (const z of this.hazards) z.n = 0;
+     this.frag = undefined;
+     this.chase=undefined;
+     this.heat.fill(0);
+     for (const b of this.obs.bullets) {
+       if (b.kind === 'frag' && b.owner === this.me.id && b.primed) this.frag = b;
++      if (b.kind==='frag' && b.owner!==this.me.id && (b.primed || (b.fuse||0)<1.2) &&
++          dist(this.me,b)<210) this.sensedFrag=b;
+       if (b.kind==='homing' && !this.chase && b.held===undefined && !this.me.camo &&
+           this.obs.tanks[b.owner]?.team!==this.me.team && dist(b,this.me)<205 && b.age>.61 &&
+           !this.obs.tanks.some(t=>t.alive&&t.team!==this.obs.tanks[b.owner]?.team&&t.id!==this.me.id&&
+@@ -534,7 +541,7 @@
+         const d=dist(a,b);
+         if (d < .01) continue;
+         const dx=(b.x-a.x)/d,dy=(b.y-a.y)/d;
+-        const k=max(1,Math.round(ch.left*30));
++        const k=max(1,Math.floor(ch.left*30+.49));
+         const l=clamp((this.me.x-a.x)*dx+(this.me.y-a.y)*dy,0,d);
+         const D=sqrt(sq(this.me.x-a.x-l*dx)+sq(this.me.y-a.y-l*dy));
+         if (D > 49+ch.left*110) continue;
+@@ -543,7 +550,29 @@
+         if (D < 25+(ch.radius||2.7)) this.incoming = min(k,this.incoming);
+       }
+     }
+-    this.danger = this.earliest < 25 ? 2 : this.earliest <= MAX ? 1 : 0;
++    // A possible shot is not yet a projectile. Plan to keep a sideways
++    // escape against the muzzle and against a shot centered after a short turn.
++    if (!this.me.camo && guard(this.me)<.43 && !kitGuard(this.me)) {
++      for (const q of this.foes) {
++        const t=q.t;
++        if (!q.los || q.d>214 || q.ready>.37 || t.camo || t.charging) continue;
++        const d=wrap(q.a+PI-t.angle);
++        if (abs(d)>1.65) continue;
++        for (let h=0;h<2;h++) {
++          const aim=h===0 ? t.angle : q.a+PI;
++          if (!h && (abs(d)<.055 || abs(d)>.5)) continue;
++          const dt=max(q.ready,h?abs(d)/3.9:0);
++          const sx=t.x+q.vx*min(.13,dt), sy=t.y+q.vy*min(.13,dt);
++          const dx=cos(aim),dy=sin(aim);
++          const len=this.m.ray(sx,sy,dx,dy,q.d+86);
++          if (len<34) continue;
++          const weight=(h?.81:.59)*(this.me.shield?.42:1)*(q.d>150?.52:1)*
++            (t.power==='scatter'?1.35:1)*(1-dt*1.35);
++          this.crossfire.push({x:sx,y:sy,dx,dy,length:len,width:weight,k:dt*30});
++        }
++      }
++    }
++    this.danger = this.earliest < 25 ? 2 : this.earliest <= MAX || this.crossfire.length ? 1 : 0;
+   }
+ 
+   // Reward both an interception and passing through space where the target
+@@ -562,14 +591,14 @@
+     for (let h=0; h <= (rail?0:laser?6:9) && run<reach; h++) {
+       const length = rail ? reach : m.ray(x,y,u,v,reach-run);
+       const nx=m.nx, ny=m.ny;
+-      if (h>0 && (laser || run < 290) && guard(me) < .45 && !kitGuard(me)) {
++      if (h>0 && (laser || run < 390) && guard(me) < .45 && !kitGuard(me)) {
+         const d=clamp((me.x-x)*u+(me.y-y)*v,0,length);
+         const b=sq(me.x-x-u*d)+sq(me.y-y-v*d);
+         if (b < sq(30)) {
+           const s=run+d;
+           if (laser && b<sq(24) && s<bestDist+12) return -99;
+           if (s < 86 && s<bestDist+15 && b<sq(25)) return -75;
+-          if (s<bestDist || bestDist>68) penalty+= (b<sq(22)?1:.5) * 46 * max(0,1-s/280);
++          if (s<bestDist || bestDist>68) penalty+= (b<sq(22)?1:.5) * 65 * max(0,1-s/365);
+         }
+       }
+       for (const t of this.friends) {
+@@ -608,7 +637,7 @@
+           if (e < w && e0 < w) value += 7;
+           if (miss<w && time<.24 && e0<24) value+=48;
+           if (total < 90 && e > w) value*=.31;
+-          if (total>360) value*=1- .00058*(total-360);
++          if (total>360) value*=1- .00076*(total-360);
+           if (h>0 && length<23) value*=.73;
+         }
+         value*=coeff;
+@@ -633,7 +662,7 @@
+     const offset=scatter && me.ammo===1 ? -.17 : 0;
+     const direct=q.a-offset;
+     const turn=wrap(direct-me.angle);
+-    if (abs(turn)>.43 || !this.armed || performance.now()>this.stop-1.6) {
++    if (abs(turn)>.43 || !this.armed || performance.now()>this.stop-1.05) {
+       this.pressure=q.d<91 ? 2.8 : 1.65;
+       this.barrel=direct;
+       return true;
+@@ -718,7 +747,9 @@
+       return;
+     }
+     if (me.power==='mine') {
+-      this.fire=this.armed && !me.camo && this.nearest>60 && me.throttle>.4;
++      this.fire=this.armed && !me.camo && this.nearest>70 &&
++        (me.throttle>.4 || me.throttle>=0 && (!this.danger || this.earliest>15)) &&
++        !this.friends.some(q=>dist(me,q)<87);
+       return;
+     }
+     const q=this.foes.find(q=>q.los && q.d<126 && !q.t.camo && guard(q.t)<.18);
+@@ -761,7 +792,7 @@
+         const n = this.nearest<400 || beam ? 94 : 56;
+         const off = (Math.floor(t*13)*.381966)%1;
+         for (let i=0;i<n;i++) {
+-          if (!(i%12) && performance.now()>this.stop-1.6) break;
++          if (!(i%12) && performance.now()>this.stop-1.05) break;
+           const sign = i%2 ? 1 : -1;
+           evaluate(me.angle + (Math.floor(i/2)+off)*sign*4.2/n);
+         }
+@@ -834,13 +865,26 @@
+       if (gap<5) risk+=(k<8?10:4)*sq(5-gap);
+       if (gap<1.6) risk+=155;
+     }
++    if (k<34) for (let j=0;j<this.crossfire.length;j++) {
++      const q=this.crossfire[j];
++      if (k<q.k) continue;
++      const run=27.75+4.667*(k-q.k);
++      if (run>q.length) continue;
++      const d2=sq(x-q.x-q.dx*run)+sq(y-q.y-q.dy*run);
++      if (d2<sq(37)) {
++        const d=sqrt(d2);
++        risk+=q.width*(sq(37-d)*.032+max(0,20-d)*.78);
++      }
++    }
+     for (const q of this.beams) if (k===q.k) {
+       const dx=x-q.x,dy=y-q.y;
+       const l=clamp(dx*q.dx+dy*q.dy,0,q.length);
+       const R=sqrt(sq(dx-l*q.dx)+sq(dy-l*q.dy));
+       const f=abs(q.dy*c-q.dx*s), g=abs(q.dy*s+q.dx*c);
+-      const safe=R-max(14*f+12*g+2,23*f+1.7*g+1.3)+0-q.width;
+-      if (safe<2) return 62000+400*(MAX-k)-150*safe;
++      const muzzle=clamp(l+23.7*(q.dx*c+q.dy*s),0,q.length);
++      const gun=sqrt(sq(dx+23.7*c-muzzle*q.dx)+sq(dy+23.7*s-muzzle*q.dy));
++      const safe=min(R-14*f-12*g-2,gun-3)-q.width;
++      if (safe<.85) return 50000+2000*(MAX-k)-410*safe;
+       risk+=1.3*sq(max(0,13-safe));
+     }
+     for (const p of this.obs.mines) {
+@@ -1034,6 +1078,30 @@
+       }
+       pose+=future*.089;
+     }
++    const frag=this.sensedFrag;
++    if (frag && myGuard<seconds+.25 && k<25) {
++      const dt=min(seconds,.34);
++      const d2=sq(frag.x+frag.vx*dt-x)+sq(frag.y+frag.vy*dt-y);
++      if (d2<sq(109)) {
++        const d=109-sqrt(d2);
++        cost+=d*decay;
++        pose+=d*1.72;
++      }
++    }
++    // Beams are instantaneous. Encourage lateral movement already during
++    // windup so the approach to a clear location survives branch pruning.
++    for (const q of this.beams) if (k<q.k) {
++      const px=x-q.x,py=y-q.y,l=clamp(px*q.dx+py*q.dy,0,q.length);
++      const D=sqrt(sq(px-l*q.dx)+sq(py-l*q.dy));
++      const left=q.k-k, width=q.width+22;
++      const side=abs(q.dy*cos(a)-q.dx*sin(a));
++      const canMove=3.6*left*min(1,side+.047*left);
++      if (D<width+8) {
++        pose+=max(0,width+4-D)*26 + max(0,width-D-canMove)*140;
++        cost+=max(0,width-D)*5;
++        pose-=side*min(8,left)*13;
++      }
++    }
+     if (this.danger && myGuard<1.6) {
+       const col=clamp(x/32-.5,0,38.999), row=clamp(y/32-.5,0,18.999);
+       const j=(col|0)+40*(row|0), f=col-(col|0), g=row-(row|0);
+@@ -1071,6 +1139,7 @@
+             const d2=sq(x-sx-z*u)+sq(y-sy-z*v);
+             if (d2<sq(39) && run+z<104) return false;
+             if (d2<sq(40) && run+z<194 && this.aim.range>55) return false;
++            if (d2<sq(67) && run+z<215 && this.aim.range>125 && this.density>1) return false;
+           }
+           if (this.friends.length) for (const t of this.friends) {
+             const z=clamp((t.x-sx)*u+(t.y-sy)*v,0,len);
+@@ -1092,7 +1161,7 @@
+       hu:(this.chase?.vx||0)/161,hv:(this.chase?.vy||0)/161};
+     const near=this.danger===2, combat=this.nearest<200;
+     const layers=near ? 11 : this.danger ? 9 : combat ? 4 : 3;
+-    const width=near ? (this.earliest<14?22:14) : this.danger ? 10 : 5;
++    const width=near ? (this.earliest<14?19:13) : this.danger ? 9 : 5;
+     let start=0;
+     const beam=this.keep, choices=this.picks;
+     beam.length=0;beam.push(root);
+@@ -1145,7 +1214,7 @@
+ 
+   override decide(ctx: PlayerContext): Decision {
+     const start=performance.now();
+-    this.stop=start+3.25;
++    this.stop=start+2.55;
+     const o=ctx.observe(), me=o.self;
+     this.obs=o; this.me=me; this.t=o.match.elapsed;
+     if (!this.m) {
+@@ -1168,6 +1237,7 @@
+       !!kit && (this.incoming<=5 || this.nearest<89 || (kit==='magnet' && this.incoming<14) ||
+          this.beams.length>0 && kit==='aegis' || this.earliest<7 && this.density>3);
+     const move=this.search();
++    if (this.fire && me.power==='mine' && move.drive!==1 && !this.frag) this.fire=false;
+     if (this.fire && !this.frag && me.power!=='mine' && me.power!=='rail' &&
+         guard(me)<.8 && !this.safeLaunch(this.desired,move.drive)) {
+       this.fire=false; this.nextScan=0;
+@@ -1181,6 +1251,7 @@
+     if (me.cooldown>.01 && me.cooldown<.12)
+       ticks=min(ticks,max(1,Math.ceil(me.cooldown*120)-1));
+     if (me.charging) ticks=min(ticks,max(1,Math.ceil(me.charging.left*120)));
++    if(this.beams.length>0 || this.chase || this.earliest<14) ticks=min(ticks,4);
+     if (this.fire && !this.frag && me.power!=='mine') {
+       return {segments:[{ticks:1,steer:this.desired,throttle:move.drive,fire:'once',use:this.use?'once':undefined},
+         ...(ticks>1 ? [{ticks:ticks-1,steer:move.steer,throttle:move.drive}] : [])]};

@@ -1,0 +1,110 @@
+--- 第20版
++++ 第21版
+@@ -351,6 +351,7 @@
+   private targetItem = false;
+   private desired = 0;
+   private pressure = 0;
++  private rescue = false;
+   private aim: Aim = {angle: 0, score: 0, range: 0, until: -1};
+   private lockX = new Float64Array(256);
+   private lockY = new Float64Array(256);
+@@ -1012,7 +1013,7 @@
+         gap=this.shellGap(px*c+py*s,py*c-px*s);
+       }
+       gap-=r;
+-      if (gap<(k<3 ? 0.12:k<7 ? 0.38:.66)) return 50000+2000*(MAX-k)+min(22,-gap)*25;
++      if (gap<(this.rescue ? (k<8?0.015:.17) : k<3 ? 0.12:k<7 ? 0.38:.66)) return 50000+2000*(MAX-k)+min(22,-gap)*25;
+       risk+=.079*sq(max(0,14-gap))+.009*sq(max(0,30-gap));
+       if (gap<5) risk+=(k<8?10:4)*sq(5-gap);
+       if (gap<1.6) risk+=155;
+@@ -1079,7 +1080,7 @@
+       if (tx%64<29 || tx%64>35 || ty%64<29 || ty%64>35) {
+         const pen=m.overlap(tx,ty,c,s);
+         if (pen>0) {
+-          if(k<=5 && !hold) {
++          if((k<=5 || this.rescue&&k<12) && !hold) {
+             m.refine(x,y,a-d,d,step);
+             tx=m.px;ty=m.py;a=m.rotation;c=cos(a);s=sin(a);
+           } else {
+@@ -1128,6 +1129,24 @@
+       }
+     }
+     const k=begin+n, seconds=k*STEP;
++    if(this.rescue) {
++      // 无解时先忽略其他目标。沿目前速度看几步，以免第一层全是停车。
++      let upcoming=0;
++      const vx=cos(a)*step,vy=sin(a)*step;
++      if (!danger) for(let j=2;j<=10;j+=2) {
++        const z=this.hazards[k+j];
++        for(let l=0;l<z.n;l++) {
++          const d2=sq(z.x[l]-x-j*vx)+sq(z.y[l]-y-j*vy);
++          if(d2<sq(37))upcoming+=sq(37-sqrt(d2))*.41/(1+.24*j);
++        }
++      }
++      const result=this.out[id];
++      result.hx=hx;result.hy=hy;result.hu=hu;result.hv=hv;
++      result.x=x; result.y=y; result.angle=a; result.cost=cost; result.value=cost+danger+upcoming;
++      result.steer=steer; result.drive=drive; result.danger=danger;
++      result.first=first?id:parent.first;
++      return result;
++    }
+     const gd=sqrt(sq(x-this.gx)+sq(y-this.gy));
+     const offset=wrap(atan2(this.gy-y,this.gx-x)-a);
+     const turn=min(abs(offset),PI-abs(offset));
+@@ -1385,7 +1404,55 @@
+       still=waiting;
+       if (still && h<7 && !beam.includes(still)) beam.push(still);
+     }
+-    return choices[best.first] || root;
++    const win=choices[best.first] || root;
++    if (best.danger>103000 && performance.now()<this.stop-.29 && !me.charging) {
++      const initial=best.danger;
++      const x=win.steer,y=win.drive, shooting=this.fire;
++      this.rescue=true;
++      if (!this.frag && this.me.power!=='mine') this.fire=false;
++      const retry=this.findExit(root);
++      this.rescue=false;
++      if (!retry.danger || retry.danger<initial-1900) return choices[retry.first];
++      this.fire=shooting;
++      win.steer=x;win.drive=y;
++    }
++    return win;
++  }
++
++  private findExit(root:Way) {
++    const beam=this.keep, list=this.work;
++    beam.length=0;beam.push(root);
++    let best=root,k=0;
++    for(let depth=0;depth<11;depth++) {
++      const n=depth<2?1:depth<5?3:4;
++      this.out=depth===0 ? this.picks : this.paths[depth&1];
++      list.length=0;
++      for(const b of beam) {
++        for(let j=0;j<(depth===0?21:9);j++) {
++          const drive=j<9?(j%3-1):j<15?(j%2?-.5:.5):j%3-1;
++          const steer=j<9?(j/3|0)-1:j<15?((j-9)/2|0)-1:j<18?-.53:.53;
++          if(depth>3 && drive===0 && steer!==0) continue;
++          list.push(this.advance(b,steer,drive,k,n,list.length));
++        }
++        if(performance.now()>this.stop)break;
++      }
++      k+=n;
++      list.sort((a,b)=>a.value-b.value);
++      best=list[0];
++      if(best.danger || performance.now()>this.stop)break;
++      beam.length=0;
++      for(const candidate of list) {
++        if(candidate.danger) break;
++        let unique=true;
++        const spread=sq(depth<2 ? 2.3:depth<4 ? 5.2:9);
++        for (const w of beam) if(sq(candidate.x-w.x)+sq(candidate.y-w.y)+sq(21*(candidate.angle-w.angle))<spread){
++          unique=false;break;
++        }
++        if(unique)beam.push(candidate);
++        if(beam.length===24)break;
++      }
++    }
++    return best;
+   }
+ 
+   override decide(ctx: PlayerContext): Decision {

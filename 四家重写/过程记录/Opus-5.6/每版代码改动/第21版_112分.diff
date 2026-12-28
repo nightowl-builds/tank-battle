@@ -1,0 +1,180 @@
+--- 第20版
++++ 第21版
+@@ -56,6 +56,8 @@
+   final: 1,
+   chase: 1.5,
+   few: 2,
++  first: 3,
++  extra: 2.4,
+   reserve: 2,
+   sure: 0.45,
+   ally: 0.65,
+@@ -1263,8 +1265,12 @@
+     for (const t of o.tanks)
+       if (t.alive && t.charging && t.id !== me.id)
+         this.beams.push({ step: Math.max(1, Math.ceil(t.charging.left / SDT)), path: t.charging.path as { x: number; y: number }[], radius: t.charging.radius ?? 2.7, from: 0 });
++    this.selectBullets(me.x, me.y, me.id, me.magnet ?? 0);
++    this.myId = me.id;
++    this.safeUntil = Math.floor(Math.max(me.aegis ?? 0, me.magnet ?? 0) / SDT);
++    // 上一次想完还是每条都会死：这次先花时间找活路，别的往后排
++    const saved = this.doomed && P.escape > 0 && this.relevantCount + this.homers.length > 0 ? this.rescue(0, me.x, me.y, c0, s0, begun + P.first) : 0;
+     this.loadFoes(o, begun);
+-    this.selectBullets(me.x, me.y, me.id, me.magnet ?? 0);
+     this.loadThreats(o);
+     this.pickGoal(o, myCell);
+ 
+@@ -1273,8 +1279,6 @@
+     const infinite = o.match.elapsed >= 70;
+     const rivals = this.foes.some((f) => !f.friend);
+     const boom = this.myFrag >= 0 && rivals;
+-    this.myId = me.id;
+-    this.safeUntil = Math.floor(Math.max(me.aegis ?? 0, me.magnet ?? 0) / SDT);
+     this.pinSteps = me.powerShots > 0 && me.power === 'laser' ? Math.ceil(WEAPONS.laser.windup / SDT) + 1 : me.powerShots > 0 && me.power === 'rail' ? Math.ceil(WEAPONS.rail.windup / SDT) + 1 : 0;
+     this.price = this.ammoPrice(o, infinite) + P.clutter;
+     this.quickN = 0;
+@@ -1308,6 +1312,7 @@
+     };
+ 
+     let plan = 0;
++    for (; plan < saved; plan++) consider(plan, -1, 0);
+     // 停住
+     this.fill(plan, 0, 0, K, 0, 0, 0, 0, 0);
+     consider(plan, -1, 0);
+@@ -1364,7 +1369,7 @@
+       let live = 0;
+       for (let p = 0; p < plan; p++) if (DEAD[p] >= K) live++;
+       if (live <= P.few) {
+-        const rows = this.escape(plan, me.x, me.y, c0, s0, Math.max(begun + this.budget + (DEAD[bestPlan] < K ? 1.6 : 0), performance.now() + 0.8));
++        const rows = this.rescue(plan, me.x, me.y, c0, s0, Math.max(begun + this.budget + (DEAD[bestPlan] < K ? P.extra : 0), performance.now() + 0.8));
+         for (let q = 0; q < rows; q++) {
+           consider(plan, -1, 0);
+           plan++;
+@@ -1435,8 +1440,11 @@
+       this.keepThrottle[k] = TH[bestPlan * K + k];
+     }
+     this.hasKeep = true;
++    this.doomed = bestDead < K;
+     return this.emit(o, bestPlan, bestShot, bestFireNow, bestDead, cool);
+   }
++  /** 上一次决策挑出来的开法也会死。 */
++  private doomed = false;
+   private flexStamp = 1;
+   /** 第 k 步，正在推演的车会不会被子弹打中（ox、oy 是上一步的位置）。 */
+   private struck(k: number, ox: number, oy: number): boolean {
+@@ -1653,13 +1661,24 @@
+     return bonus;
+   }
+   private lastStep = 0;
++  /** 找活路：一遍没找到就换个次序、放宽名额再找，直到到点。路线写进第 plan 行起，返回写了几条。 */
++  private rescue(plan: number, x: number, y: number, c: number, s: number, stop: number): number {
++    let rows = 0;
++    for (let go = 0; go < 5 && plan + rows < MAXP - 8; go++) {
++      rows += this.escape(plan + rows, x, y, c, s, stop, Math.min(56, P.escape + go * 12));
++      if (this.reached >= K || performance.now() > stop - 0.4) break;
++    }
++    return rows;
++  }
++  /** 刚才那遍逃生搜索最远活到第几步。 */
++  private reached = 0;
+   /**
+    * 逐层搜索逃生路线：眼前的 0.4 秒每 0.1 秒换一次操作，往后放粗。每层留下几十个分得开的落点。
+    * 把活到最后（或活得最久）的几条写进第 plan 行起，头一个动作各不相同。返回写了几条。
+    */
+-  private escape(plan: number, x: number, y: number, c: number, s: number, stop: number): number {
+-    const layers = LAYER.length,
+-      cap = P.escape;
++  private escape(plan: number, x: number, y: number, c: number, s: number, stop: number, cap: number): number {
++    const layers = LAYER.length;
++    this.reached = 0;
+     let live = 1,
+       total = 1;
+     XX[0] = x;
+@@ -1755,6 +1774,7 @@
+       if (late) break;
+     }
+     if (!deepest) return 0;
++    this.reached = step;
+     let rows = 0,
+       used = 0;
+     for (let n = from + live - 1; n >= from && rows < 5; n--) {
+@@ -1958,80 +1978,6 @@
+     }
+     return P.risk * worst * this.life;
+   }
+-  private duelOld(plan: number, dead: number, ready: number): number {
+-    const b = plan * W;
+-    const last = Math.min(DUEL, dead - 1);
+-    let total = 0;
+-    for (const e of this.close) {
+-      const f = this.foes[e];
+-      const his = Math.ceil(f.cooldown / SDT);
+-      const armed = f.ammo > 0 || f.shots > 0;
+-      for (let h = 0; h < 3; h++) {
+-        // 他：站着转向我；朝我冲过来；照现在的操作继续开
+-        const weight = h === 0 ? 0.85 - P.charge : h === 1 ? P.charge : 0.15;
+-        const row = e * M * W,
+-          a0 = e * (DUEL + 1);
+-        let c = f.c,
+-          s = f.s;
+-        let mineBest = 0,
+-          hisBest = 0,
+-          both = 1,
+-          value = 0,
+-          fade = 1;
+-        for (let k = 1; k <= last; k++) {
+-          fade *= 0.985;
+-          const x = PX[b + k],
+-            y = PY[b + k];
+-          let ex = f.x,
+-            ey = f.y;
+-          if (h === 1) (ex = AX[a0 + k]), (ey = AY[a0 + k]), (c = AC[a0 + k]), (s = AS[a0 + k]);
+-          else if (h === 2) (ex = EX[row + k]), (ey = EY[row + k]), (c = EC[row + k]), (s = ES[row + k]);
+-          const dx = x - ex,
+-            dy = y - ey;
+-          const d2 = dx * dx + dy * dy;
+-          if (h === 0 && d2 < 90000) {
+-            // 朝我转，每步最多转 0.13 弧度
+-            const cross = c * dy - s * dx,
+-              dot = c * dx + s * dy;
+-            const err = Math.atan2(cross, dot);
+-            const t = clamp(err, -4 * TURN, 4 * TURN);
+-            const nc = c * Math.cos(t) - s * Math.sin(t);
+-            s = s * Math.cos(t) + c * Math.sin(t);
+-            c = nc;
+-          }
+-          if (d2 > 130 * 130) continue;
+-          const d = Math.sqrt(d2);
+-          const p = HIT_PX[d | 0];
+-          if (p <= mineBest && p <= hisBest) continue;
+-          let mine = 0,
+-            theirs = 0;
+-          if (k >= ready && p > mineBest) {
+-            const mc = PC[b + k],
+-              ms = PS[b + k];
+-            const along = -(dx * mc + dy * ms),
+-              side = dx * ms - dy * mc;
+-            if (along > 0 && side < 12 && side > -12) mine = p;
+-          }
+-          if (armed && k >= his && p > hisBest) {
+-            const along = dx * c + dy * s,
+-              side = dy * c - dx * s;
+-            if (along > 0 && side < 13 && side > -13) theirs = p;
+-          }
+-          if (mine === 0 && theirs === 0) continue;
+-          trace(ex, ey, dx / d, dy / d, d, 0);
+-          if (TS[TN] < d - 9) continue;
+-          const da = mine > 0 ? mine - mineBest : 0,
+-            dq = theirs > 0 ? theirs - hisBest : 0;
+-          if (mine > 0) mineBest = mine;
+-          if (theirs > 0) hisBest = theirs;
+-          value += both * fade * (da * f.worth - dq * P.duelLife * this.life);
+-          both *= (1 - da) * (1 - dq);
+-        }
+-        total += weight * value;
+-      }
+-    }
+-    return total * P.duel;
+-  }
+   /** 给第 plan 条开法记账：活命、风险、位置，再看要不要顺手开火。 */
+   private account(plan: number, dead: number, o: BotContext): void {
+     DEAD[plan] = dead;

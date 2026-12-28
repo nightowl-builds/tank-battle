@@ -1,0 +1,105 @@
+--- 第17版
++++ 第18版
+@@ -1012,8 +1012,8 @@
+         gap=this.shellGap(px*c+py*s,py*c-px*s);
+       }
+       gap-=r;
+-      if (gap<(k<3 ? 0.12:k<7 ? 0.38:.66)) return 50000+2000*(MAX-k)+min(22,-gap)*25;
+-      risk+=.079*sq(max(0,14-gap))+.009*sq(max(0,30-gap));
++      if (gap<(k<3 ? 0.025:k<7 ? 0.20:.46)) return 50000+2000*(MAX-k)+min(22,-gap)*25;
++      risk+=.122*sq(max(0,16-gap))+.013*sq(max(0,31-gap));
+       if (gap<5) risk+=(k<8?10:4)*sq(5-gap);
+       if (gap<1.6) risk+=155;
+     }
+@@ -1079,7 +1079,7 @@
+       if (tx%64<29 || tx%64>35 || ty%64<29 || ty%64>35) {
+         const pen=m.overlap(tx,ty,c,s);
+         if (pen>0) {
+-          if(k<=5 && !hold) {
++          if(k<=(this.incoming<=14 ? 8:5) && !hold) {
+             m.refine(x,y,a-d,d,step);
+             tx=m.px;ty=m.py;a=m.rotation;c=cos(a);s=sin(a);
+           } else {
+@@ -1236,10 +1236,10 @@
+         const z=this.hazards[l];
+         for (let i=0;i<z.n;i++) {
+           const d2=sq(z.x[i]-x)+sq(z.y[i]-y);
+-          if (d2<sq(47)) future+=sq(47-sqrt(d2))/(l-k+1);
+-        }
+-      }
+-      pose+=future*.089;
++          if (d2<sq(51)) future+=sq(51-sqrt(d2))/(l-k+1);
++        }
++      }
++      pose+=future*.22;
+     }
+     const frag=this.sensedFrag;
+     if (frag && myGuard<seconds+.25 && k<25) {
+@@ -1331,19 +1331,21 @@
+       first:0,value:0,cost:0,danger:0,hx:this.chase?.x||0,hy:this.chase?.y||0,
+       hu:(this.chase?.vx||0)/161,hv:(this.chase?.vy||0)/161};
+     const near=this.danger===2, combat=this.nearest<200;
+-    const layers=near ? 11 : this.danger ? 9 : combat ? 4 : 3;
+-    const width=near ? (this.earliest<14?19:13) : this.danger ? 9 : 5;
++    const urgent=this.incoming<=14 || this.earliest<=6;
++    const layers=near ? (urgent ? 12:11) : this.danger ? 9 : combat ? 4 : 3;
++    const width=near ? (this.earliest<14?18:13) : this.danger ? 9 : 5;
+     let start=0;
+     const beam=this.keep, choices=this.picks;
+     beam.length=0;beam.push(root);
+     let best=root;
+     let still:Way|undefined=near?root:undefined;
++    let fwd=still,rev=still;
+     for (let h=0;h<layers;h++) {
+-      const n=near ? (h===0 ? 2 : h<4 ? 4 : 6) : 5;
++      const n=urgent && near ? (h<4?h+1:h===4?4:6) : near ? (h===0 ? 2 : h<4 ? 4 : 6) : 5;
+       const list=this.work;
+       list.length=0;
+       this.out=h===0 ? choices : this.paths[h&1];
+-      let waiting:Way|undefined;
++      let waiting:Way|undefined, forward:Way|undefined, reverse:Way|undefined;
+       for (let p=0;p<beam.length;p++) {
+         const b=beam[p];
+         const diff=wrap(atan2(this.gy-b.y,this.gx-b.x)-b.angle);
+@@ -1357,7 +1359,11 @@
+           if (j%3===2 && h>0 && !near && abs(steer)>.9) continue;
+           if (me.charging) steer=0;
+           const child=this.advance(b,steer,drive,start,n,list.length);
+-          if (b===still && !steer && !drive && !child.danger) waiting=child;
++          if (!steer && !child.danger) {
++            if (b===still && drive===0) waiting=child;
++            if (b===fwd && drive===1) forward=child;
++            if (b===rev && drive===-1) reverse=child;
++          }
+           list.push(child);
+           if (me.charging && (start+n)*STEP<me.charging.left) break;
+         }
+@@ -1369,14 +1375,14 @@
+       if (best.danger || performance.now()>this.stop) break;
+       beam.length=0;
+       // Spread trajectories in position before filling in fine differences of heading.
+-      const ceiling=best.value+550;
++      const ceiling=best.value+(near?1650:550);
+       for (let pass=0; pass<2 && beam.length<width;pass++) {
+       for (const c of list) {
+         if (c.value>ceiling) break;
+         if (c.danger) break;
+         let distinct=true;
+         for (const w of beam) {
+-          if (sq(c.x-w.x)+sq(c.y-w.y)+sq((pass?24:12)*(c.angle-w.angle))<sq(h===0?5:pass?10:23)) {distinct=false;break;}
++          if (sq(c.x-w.x)+sq(c.y-w.y)+sq((pass?24:12)*(c.angle-w.angle))<sq(h===0?(urgent?2.45:5):pass?(urgent&&h<4?6:9):urgent&&h<4?14:22)) {distinct=false;break;}
+         }
+         if (distinct) beam.push(c);
+         if (beam.length>=width) break;
+@@ -1384,6 +1390,11 @@
+       }
+       still=waiting;
+       if (still && h<7 && !beam.includes(still)) beam.push(still);
++      fwd=forward;rev=reverse;
++      if (near && h<6) {
++        if(fwd&&!beam.includes(fwd)) beam.push(fwd);
++        if(rev&&!beam.includes(rev)) beam.push(rev);
++      }
+     }
+     return choices[best.first] || root;
+   }

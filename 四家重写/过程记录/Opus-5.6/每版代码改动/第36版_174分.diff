@@ -1,0 +1,128 @@
+--- 第35版
++++ 第36版
+@@ -25,6 +25,8 @@
+   trapTop: 0.02,
+   quick: 0.35,
+   sealed: 0.6,
++  room: 2.2,
++  squeeze: 1,
+   trapPow: 8,
+   spray: 0.07,
+   ammoCost: 0.5,
+@@ -181,6 +183,31 @@
+ };
+ const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v);
+ 
++/**
++ * 离敌人 d 像素时 2 秒内会死的机会，和站的地方宽窄把它放大几倍。
++ * 从三万六千个瞬间里数出来的：两三步以内能走到的格子越少，越容易被几颗子弹一起堵死。
++ */
++const PERIL = Float32Array.from({ length: 421 }, (_, d) =>
++  lookup(
++    [
++      [0, 0.14],
++      [60, 0.125],
++      [80, 0.105],
++      [110, 0.05],
++      [165, 0.0165],
++      [250, 0.005],
++      [350, 0.001],
++      [420, 0],
++    ],
++    d,
++  ),
++);
++const TIGHT2 = [10, 10, 10, 6.2, 2.3, 1.5, 1.13, 0.74, 0.66, 0.64, 0.56];
++const TIGHT3 = [8, 8, 8, 8, 8, 4.3, 2.75, 2.5, 1.9, 1.48, 1.4, 1.09, 0.95, 0.83, 0.76, 0.74, 0.67, 0.65, 0.48];
++/** 看路线上的哪几步、各占多重。 */
++const TERRAIN_AT = [10, 22, 36, 54, 72];
++const TERRAIN_W = [0.2, 0.25, 0.3, 0.35, 0.6];
++
+ // ───────────────────────── 迷宫 ─────────────────────────
+ class Maze {
+   readonly cols: number;
+@@ -195,6 +222,8 @@
+   readonly exits: Uint8Array;
+   /** 往死胡同里走多深（0 = 不在死胡同里）。 */
+   readonly trap: Uint8Array;
++  /** 站在这一格，比同样距离下的平均容易死几倍：看两步、三步以内能走到多少格。 */
++  readonly tight: Float32Array;
+ 
+   constructor(map: BotContext['map']) {
+     const { cols, rows } = map;
+@@ -246,6 +275,18 @@
+           queue[tail++] = to;
+         }
+       }
++    }
++    this.tight = new Float32Array(n);
++    for (let id = 0; id < n; id++) {
++      let two = 0,
++        three = 0;
++      for (let to = 0; to < n; to++) {
++        const d = this.dist[id * n + to];
++        if (d === 0 || d > 3) continue;
++        three++;
++        if (d < 3) two++;
++      }
++      this.tight[id] = Math.sqrt(TIGHT2[Math.min(two, TIGHT2.length - 1)] * TIGHT3[Math.min(three, TIGHT3.length - 1)]);
+     }
+     // 死胡同深度：反复剥掉只剩一个出口的格子。
+     const left = Uint8Array.from(this.exits);
+@@ -1756,7 +1797,7 @@
+       this.mateLeft--;
+       const from = Math.max(1, Math.ceil(t0 / TICKS));
+       // 核实过真没路的：四次里能中一次；还来不及躲的，三次里能中两次
+-      if (this.trapped(e, from, this.lastStep, Math.min(K, far + 8))) bonus += Math.max(0, P.sealed * (0.4 + 0.6 * Math.min(1, RUSH[e] / 0.35)) * (1 - far / 160) - P.quick * RUSH[e]) * f.worth;
++      if (this.trapped(e, from, this.lastStep, Math.min(K, far + 8))) bonus += Math.max(0, P.sealed * (0.5 + 0.5 * Math.min(1, RUSH[e] / 0.35)) * (1 - far / 180) - P.quick * RUSH[e]) * f.worth;
+     }
+     return bonus;
+   }
+@@ -2631,7 +2672,6 @@
+       // 快到时间了还没分出胜负，等着没有分：靠近点打
+       this.goalWant = me.ammo <= 2 && time < 70 ? P.lowAmmo : time > 85 ? P.late : P.engage;
+       this.goalWeight = P.goal;
+-      // 开局人多、弱手也多：靠近点抢人头，别等别人捡走
+         // 他打空了，我还有子弹：追上去
+       if (time < 70 && target.ammo <= 0 && target.shots <= 0 && me.ammo >= 2 && target.path < 500) this.goalWant = Math.min(this.goalWant, 70);
+       // 他的炮口没朝着我、我又打得了：趁机贴上去
+@@ -3016,6 +3056,7 @@
+     const end = plan * W + Math.min(K, dead);
+     const mid = plan * W + Math.min(K >> 1, dead);
+     score += this.goalWeight * (0.6 * this.potential(PX[end], PY[end]) + 0.4 * this.potential(PX[mid], PY[mid]));
++    if (P.room > 0 || P.squeeze > 0) score += this.terrain(plan, dead);
+     if (P.swarm > 0) score -= P.swarm * (this.swarmAt(plan, Math.min(30, dead)) + this.swarmAt(plan, Math.min(60, dead))) * this.life;
+     if (P.stance > 0 && this.close.length) {
+       let sum = 0;
+@@ -3038,6 +3079,31 @@
+       score += this.facing(PX[i], PY[i], PC[i], PS[i]) * 0.6 + this.facing(PX[j], PY[j], PC[j], PS[j]) * 0.4;
+     }
+     return score;
++  }
++  /** 地形：离敌人近的时候，自己站得窄就亏；他站得窄，靠过去就赚。 */
++  private terrain(plan: number, dead: number): number {
++    const tight = this.maze!.tight;
++    let total = 0;
++    for (let i = 0; i < TERRAIN_AT.length; i++) {
++      const at = plan * W + Math.min(TERRAIN_AT[i], dead);
++      const x = PX[at],
++        y = PY[at];
++      const mine = tight[cellOf(x, y)];
++      let sum = 0;
++      for (const f of this.foes) {
++        if (f.friend) continue;
++        const dx = f.x - x,
++          dy = f.y - y;
++        const d2 = dx * dx + dy * dy;
++        if (d2 >= 420 * 420) continue;
++        const p = PERIL[Math.sqrt(d2) | 0];
++        const loss = Math.min(0.5, p * mine) - p;
++        sum -= P.room * loss * this.life * (f.ammo > 0 || f.shots > 0 ? 1 : 0.4);
++        if (f.aegis <= 0 && f.magnet <= 0 && !f.shield) sum += P.squeeze * this.gun * p * (Math.min(4, tight[f.cell]) - 1) * f.worth;
++      }
++      total += TERRAIN_W[i] * sum;
++    }
++    return total;
+   }
+   /** 第 k 步时身边 110 像素里有几颗子弹。 */
+   private swarmAt(plan: number, k: number): number {

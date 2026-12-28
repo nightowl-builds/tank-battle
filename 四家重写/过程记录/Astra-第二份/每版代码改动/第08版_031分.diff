@@ -1,0 +1,156 @@
+--- 第7版
++++ 第8版
+@@ -177,10 +177,13 @@
+   x = new Float64Array(128);
+   y = new Float64Array(128);
+   r = new Float64Array(128);
+-  add(x: number, y: number, r: number) {
++  dx = new Float64Array(128);
++  dy = new Float64Array(128);
++  add(x: number, y: number, r: number, dx=0, dy=0) {
+     if (this.n >= 128) return;
+     this.x[this.n] = x;
+     this.y[this.n] = y;
++    this.dx[this.n]=dx;this.dy[this.n]=dy;
+     this.r[this.n++] = r;
+   }
+ }
+@@ -396,7 +399,7 @@
+     }
+     this.gx = wx;
+     this.gy = wy;
+-    this.goalWeight = this.targetItem ? 2.35 : 1.28;
++    this.goalWeight = this.targetItem ? 1.55 : 1.1;
+     this.initialD = sqrt(sq(this.gx-me.x)+sq(this.gy-me.y));
+     this.turnWeight=0;
+     this.centerWeight=this.targetItem?.08:.42;
+@@ -458,6 +461,7 @@
+         const turn = clamp(wrap(atan2(me.y-y,me.x-x)-a), -.1167, .1167);
+         u=cos(a+turn); v=sin(a+turn); left=0;
+       }
++      const ox=x,oy=y,live=bounced>0 || !own;
+       let travel = step;
+       for (let l=0; l<4; l++) {
+         if (left <= 0) {
+@@ -490,7 +494,7 @@
+       const d2 = sq(me.x-x)+sq(me.y-y);
+       if (d2 > sq(108*t+68)) continue;
+       const extra = homing ? min(16, 18*t*t) : held ? min(24,30*t) : 0;
+-      this.hazards[k].add(x,y,extra);
++      this.hazards[k].add(x,y,extra,live ? x-ox : 0,live ? y-oy : 0);
+       if (d2 < sq(30+108*t+extra)) this.earliest = min(k,this.earliest);
+       if (d2 < sq(26+extra)) this.incoming = min(k,this.incoming);
+       if (d2 < sq(106) && k === 4) this.density++;
+@@ -806,22 +810,29 @@
+ 
+   // Risk against the hull and the gun in local coordinates. Hard hits dominate
+   // tactical preferences. Clearance still matters on two otherwise safe paths.
+-  private risk(x: number, y: number, c: number, s: number, k: number) {
++  private risk(x: number, y: number, c: number, s: number, k: number, vx:number, vy:number) {
+     const z=this.hazards[k];
+     let risk=0;
+     for (let i=0;i<z.n;i++) {
+-      const px=z.x[i]-x,py=z.y[i]-y, r=z.r[i];
++      let px=z.x[i]-x,py=z.y[i]-y;
++      const r=z.r[i];
+       const d2=px*px+py*py;
+       if (d2>sq(51+r)) continue;
++      if (d2<sq(37) && k<19) {
++        const du=z.dx[i]-vx,dv=z.dy[i]-vy;
++        const t=clamp((px*du+py*dv)/(du*du+dv*dv+.001),0,1);
++        px-=du*t; py-=dv*t;
++      }
+       const X=px*c+py*s,Y=abs(py*c-px*s);
+       const ax=max(0,abs(X+.5)-13.5);
+       const ay=max(0,Y-12);
+       let gap=sqrt(ax*ax+ay*ay)-4.7;
+       if (X>12) gap=min(gap,sqrt(sq(max(0,X-23.7))+sq(max(0,Y-1.7)))-4);
+       gap-=r;
+-      if (gap<.43) return 30000+500*(MAX-k)+min(22,-gap)*8;
+-      risk+=.040*sq(max(0,13-gap))+.006*sq(max(0,29-gap));
+-      if (gap<3) risk+=4*sq(3-gap);
++      if (gap<.7) return 50000+2000*(MAX-k)+min(22,-gap)*12;
++      risk+=.079*sq(max(0,14-gap))+.009*sq(max(0,30-gap));
++      if (gap<5) risk+=(k<8?10:4)*sq(5-gap);
++      if (gap<1.6) risk+=155;
+     }
+     for (const q of this.beams) if (k===q.k) {
+       const dx=x-q.x,dy=y-q.y;
+@@ -885,6 +896,7 @@
+           tx=x;ty=y;cost+=decay*4;
+         }
+       }
++      const vx=tx-x,vy=ty-y;
+       x=tx;y=ty;
+       if (missile && k*STEP<=missile.life) {
+         if (k===begin+4) {wx=x;wy=y;}
+@@ -908,7 +920,7 @@
+         }
+       }
+       if (this.danger || this.obs.mines.length) {
+-        const r=this.risk(x,y,c,s,k);
++        const r=this.risk(x,y,c,s,k,vx,vy);
+         if (r>10000) {danger=r;break;}
+         cost+=r/(1+.075*k);
+       }
+@@ -919,7 +931,7 @@
+     const turn=min(abs(offset),PI-abs(offset));
+     const diff=abs(wrap(this.barrel-a));
+     const progress=this.goalWeight*(gd-this.initialD);
+-    cost+=decay*.38*progress;
++    cost+=decay*.22*progress;
+     let pose=gd*this.goalWeight+turn*max(0,this.goalWeight)*11;
+     if (this.goalWeight<0) pose=max(-320,pose);
+     // Keep an escape direction and discourage staying against two walls.
+@@ -1079,13 +1091,14 @@
+       first:0,value:0,cost:0,slow:0,danger:0,hx:this.chase?.x||0,hy:this.chase?.y||0,
+       hu:(this.chase?.vx||0)/161,hv:(this.chase?.vy||0)/161};
+     const near=this.danger===2, combat=this.nearest<200;
+-    const layers=near ? 10 : this.danger ? 10 : combat ? 4 : 3;
+-    const width=near ? 17 : this.danger ? 10 : 5;
+-    const n=5;
++    const layers=near ? 11 : this.danger ? 9 : combat ? 4 : 3;
++    const width=near ? (this.earliest<14?22:14) : this.danger ? 10 : 5;
++    let start=0;
+     const beam=this.keep, choices=this.picks;
+     beam.length=0;beam.push(root);
+     let best=root;
+     for (let h=0;h<layers;h++) {
++      const n=near ? (h===0 ? 2 : h<4 ? 4 : 6) : 5;
+       const list=this.work;
+       list.length=0;
+       this.out=h===0 ? choices : this.paths[h&1];
+@@ -1101,12 +1114,13 @@
+           if (j>=9 && (abs(steer)>.98 || abs(steer)<.04)) continue;
+           if (j%3===2 && h>0 && !near && abs(steer)>.9) continue;
+           if (me.charging) steer=0;
+-          const child=this.advance(b,steer,drive,h*n,n,list.length);
++          const child=this.advance(b,steer,drive,start,n,list.length);
+           list.push(child);
+-          if (me.charging && (h+1)*n*STEP<me.charging.left) break;
++          if (me.charging && (start+n)*STEP<me.charging.left) break;
+         }
+         if (performance.now()>this.stop) break;
+       }
++      start+=n;
+       list.sort((a,b)=>a.value-b.value);
+       best=list[0];
+       if (best.danger || performance.now()>this.stop) break;
+@@ -1119,7 +1133,7 @@
+         if (c.danger) break;
+         let distinct=true;
+         for (const w of beam) {
+-          if (sq(c.x-w.x)+sq(c.y-w.y)+sq((pass?24:12)*(c.angle-w.angle))<sq(pass?10:h===0?13:24)) {distinct=false;break;}
++          if (sq(c.x-w.x)+sq(c.y-w.y)+sq((pass?24:12)*(c.angle-w.angle))<sq(h===0?5:pass?10:23)) {distinct=false;break;}
+         }
+         if (distinct) beam.push(c);
+         if (beam.length>=width) break;
+@@ -1160,7 +1174,7 @@
+     }
+     this.lastDrive=move.drive;
+     this.lastSteer=move.steer;
+-    let ticks=this.nearest<110 || this.incoming<8 ? 3 : this.nearest<220||this.danger===2 ? 6 : 12;
++    let ticks=this.nearest<96 || this.earliest<=4 ? 3 : this.nearest<180||this.danger===2 ? 6 : 12;
+     if (!this.fire && this.pressure>0 && me.cooldown<.1) {
+       ticks=min(ticks,max(2,Math.ceil(abs(wrap(this.barrel-me.angle))/.0325)));
+     }

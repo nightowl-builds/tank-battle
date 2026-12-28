@@ -1,0 +1,45 @@
+--- 第37版
++++ 第38版
+@@ -24,6 +24,7 @@
+   pickup: 0.07,
+   trapTop: 0.08,
+   quick: 1,
++  roam: 2,
+   room: 2.2,
+   squeeze: 1,
+   trapPow: 8,
+@@ -1464,6 +1465,7 @@
+     }
+     // 去附近的格子
+     const near = this.nearCells(myCell);
++    if (P.roam > 0 && this.foes.length) this.roomyCells(myCell, near);
+     for (const id of near) {
+       const gx = ((id % COLS) + 0.5) * CELL,
+         gy = (((id / COLS) | 0) + 0.5) * CELL;
+@@ -2834,6 +2836,26 @@
+       TH[plan * K + k] = t;
+     }
+   }
++  /** 三四步以外最宽敞、又没贴着敌人的几格，也列进要去的地方。 */
++  private roomyCells(at: number, out: number[]): void {
++    const tight = this.maze!.tight;
++    const found: { id: number; cost: number }[] = [];
++    for (let id = 0; id < NN; id++) {
++      const steps = DIST[at * NN + id];
++      if (steps < 3 || steps > 4) continue;
++      const x = ((id % COLS) + 0.5) * CELL,
++        y = (((id / COLS) | 0) + 0.5) * CELL;
++      let cost = 0.004 * tight[id];
++      for (const f of this.foes) {
++        if (f.friend) continue;
++        const d = Math.hypot(f.x - x, f.y - y);
++        if (d < 420) cost += PERIL[d | 0] * tight[id];
++      }
++      found.push({ id, cost });
++    }
++    found.sort((a, b) => a.cost - b.cost);
++    for (let i = 0; i < P.roam && i < found.length; i++) out.push(found[i].id);
++  }
+   private nearCells(at: number): number[] {
+     const out: number[] = [];
+     for (let k = 0; k < 4; k++) {

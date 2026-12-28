@@ -1,0 +1,11 @@
+--- 第12版
++++ 第13版
+@@ -2910,6 +2910,8 @@
+       const b0 = Math.atan2(f.y - me.y, f.x - me.x),
+         b1 = Math.atan2(f.y + vy * lead - me.y, f.x + vx * lead - me.x);
+       test(b0);
++      // 炮口已经差不多对着了：不用转，马上就能打
++      if (Math.abs(wrap(b0 - me.angle)) < 0.6) test(me.angle);
+       if (Math.abs(wrap(b1 - b0)) > 0.02) {
+         test(b1);
+         test(b0 + wrap(b1 - b0) * 0.5);

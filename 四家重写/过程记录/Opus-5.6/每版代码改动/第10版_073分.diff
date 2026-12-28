@@ -1,0 +1,33 @@
+--- 第9版
++++ 第10版
+@@ -45,6 +45,7 @@
+   mate: 0.4,
+   tau: 40,
+   rush: 45,
++  open: 0.02,
+ };
+ 
+ // ───────────────────────── 常数 ─────────────────────────
+@@ -2680,8 +2681,12 @@
+     const end = plan * W + Math.min(K, dead);
+     const mid = plan * W + Math.min(K >> 1, dead);
+     score += this.goalWeight * (0.6 * this.potential(PX[end], PY[end]) + 0.4 * this.potential(PX[mid], PY[mid]));
+-    const trap = this.maze!.trap[cellOf(PX[end], PY[end])];
++    const last = cellOf(PX[end], PY[end]);
++    const trap = this.maze!.trap[last];
+     if (trap && this.goalWant > 0) score -= P.deadEnd * Math.min(3, trap);
++    // 岔路口好躲，过道和死角不好躲
++    const exits = this.maze!.exits;
++    score += P.open * (0.6 * ROOMY[exits[last]] + 0.4 * ROOMY[exits[cellOf(PX[mid], PY[mid])]]) * this.life;
+     // 离敌人近的时候，炮口最好已经朝着他会来的方向
+     if (this.watch) {
+       const i = plan * W + Math.min(12, dead),
+@@ -2982,6 +2987,8 @@
+   [1, 0, 11, 0, -1],
+   [-1, 0, 11, 0, -1],
+ ];
++/** 一格有几个出口 → 有多好躲。 */
++const ROOMY = [-2, -1.6, 0, 1, 1.25];
+ const FLEX_AT = 14;
+ const CX = new Float32Array(FLEX.length * W),
+   CY = new Float32Array(FLEX.length * W),

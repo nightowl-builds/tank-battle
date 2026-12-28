@@ -1,0 +1,285 @@
+--- 第2版
++++ 第3版
+@@ -188,8 +188,27 @@
+ }
+ 
+ // ───────────────────────── 车和墙 ─────────────────────────
+-const RT = 5 - 0.02,
+-  RB = 4.3 - 0.02;
++// 碰撞半径（墙半厚 3 + 圆角）。粗算时留一点余地，精算时按原样。
++let RT = 4.98,
++  RB = 4.28,
++  R2T = 24.8,
++  R2H = 35.8,
++  R2B = 18.3;
++function precise(on: boolean): void {
++  if (on) {
++    RT = 5 - 1e-7;
++    RB = 4.3 - 1e-7;
++    R2T = 25 - 1e-6;
++    R2H = 36 - 1e-6;
++    R2B = 18.49 - 1e-6;
++  } else {
++    RT = 4.98;
++    RB = 4.28;
++    R2T = 24.8;
++    R2H = 35.8;
++    R2B = 18.3;
++  }
++}
+ let gu = 0,
+   gv = 0,
+   oH = 0,
+@@ -259,13 +278,13 @@
+   if (ly < 0) ly = -ly;
+   let dx = lx < -14 ? -14 - lx : lx > 13 ? lx - 13 : 0,
+     dy = ly < 9 ? 9 - ly : ly > 12 ? ly - 12 : 0;
+-  if (dx * dx + dy * dy < 24.8) return true;
++  if (dx * dx + dy * dy < R2T) return true;
+   dx = lx < -10 ? -10 - lx : lx > 10 ? lx - 10 : 0;
+   dy = ly > 6 ? ly - 6 : 0;
+-  if (dx * dx + dy * dy < 35.8) return true;
++  if (dx * dx + dy * dy < R2H) return true;
+   dx = lx < 1.3 ? 1.3 - lx : lx > 23.7 ? lx - 23.7 : 0;
+   dy = ly > 1.7 ? ly - 1.7 : 0;
+-  return dx * dx + dy * dy < 18.3;
++  return dx * dx + dy * dy < R2B;
+ }
+ 
+ // 正在推演的那辆车。
+@@ -442,6 +461,212 @@
+     }
+   }
+ }
++// ── 逐帧精算（只用来复核挑中的开法）──
++let cDepth = 0,
++  cNx = 0,
++  cNy = 0,
++  cPx = 0,
++  cPy = 0;
++/** 车的第 part 个部位和一面墙（两端 a、b，已换算到车身坐标）最近的地方。压得太深或没碰到返回 false。 */
++function partContact(ax: number, ay: number, bx: number, by: number, part: number): boolean {
++  const x0 = part < 2 ? -14 : part === 2 ? -10 : 1.3,
++    x1 = part < 2 ? 13 : part === 2 ? 10 : 23.7,
++    y0 = part === 0 ? -12 : part === 1 ? 9 : part === 2 ? -6 : -1.7,
++    y1 = part === 0 ? -9 : part === 1 ? 12 : part === 2 ? 6 : 1.7,
++    r = part < 2 ? 5 : part === 2 ? 6 : 4.3;
++  if (Math.max(ax, bx) < x0 - r || Math.min(ax, bx) > x1 + r || Math.max(ay, by) < y0 - r || Math.min(ay, by) > y1 + r) return false;
++  const dx = bx - ax,
++    dy = by - ay;
++  // 线段穿过方块：压得太深，引擎不处理。
++  let lo = 0,
++    hi = 1;
++  if (Math.abs(dx) < 1e-8) {
++    if (ax < x0 || ax > x1) hi = -1;
++  } else {
++    const p = (x0 - ax) / dx,
++      q = (x1 - ax) / dx;
++    lo = Math.max(lo, Math.min(p, q));
++    hi = Math.min(hi, Math.max(p, q));
++  }
++  if (Math.abs(dy) < 1e-8) {
++    if (ay < y0 || ay > y1) hi = -1;
++  } else {
++    const p = (y0 - ay) / dy,
++      q = (y1 - ay) / dy;
++    lo = Math.max(lo, Math.min(p, q));
++    hi = Math.min(hi, Math.max(p, q));
++  }
++  if (lo <= hi) return false;
++  let best = 1e18,
++    wx = 0,
++    wy = 0,
++    qx = 0,
++    qy = 0;
++  for (let i = 0; i < 2; i++) {
++    const x = i ? bx : ax,
++      y = i ? by : ay;
++    const cx = x < x0 ? x0 : x > x1 ? x1 : x,
++      cy = y < y0 ? y0 : y > y1 ? y1 : y;
++    const d = (x - cx) * (x - cx) + (y - cy) * (y - cy);
++    if (d < best) (best = d), (wx = x), (wy = y), (qx = cx), (qy = cy);
++  }
++  const l2 = dx * dx + dy * dy || 1;
++  for (let i = 0; i < 4; i++) {
++    const x = i === 0 || i === 3 ? x0 : x1,
++      y = i < 2 ? y0 : y1;
++    let t = ((x - ax) * dx + (y - ay) * dy) / l2;
++    t = t < 0 ? 0 : t > 1 ? 1 : t;
++    const ex = ax + t * dx,
++      ey = ay + t * dy;
++    const d = (x - ex) * (x - ex) + (y - ey) * (y - ey);
++    if (d < best) (best = d), (wx = ex), (wy = ey), (qx = x), (qy = y);
++  }
++  const d = Math.sqrt(best);
++  cDepth = r - d;
++  if (cDepth <= 1e-8 || d <= 1e-8) return false;
++  cNx = (qx - wx) / d;
++  cNy = (qy - wy) / d;
++  cPx = wx + cNx * 3;
++  cPy = wy + cNy * 3;
++  return true;
++}
++/** 最近那个格点伸出去的墙，按引擎里的先后顺序。 */
++const WA = new Float64Array(16);
++let WN = 0;
++function wallsNear(x: number, y: number): void {
++  const i = Math.round(x / CELL),
++    j = Math.round(y / CELL);
++  const e = NODE[clamp(j, 0, ROWS) * NC + clamp(i, 0, COLS)];
++  const gx = i * CELL,
++    gy = j * CELL;
++  WN = 0;
++  const put = (x1: number, y1: number, x2: number, y2: number) => {
++    WA[WN * 4] = x1;
++    WA[WN * 4 + 1] = y1;
++    WA[WN * 4 + 2] = x2;
++    WA[WN * 4 + 3] = y2;
++    WN++;
++  };
++  if (j === ROWS && e & 8) put(gx - CELL, gy, gx, gy);
++  if (e & 1) put(gx, gy - CELL, gx, gy);
++  if (j !== ROWS && e & 8) put(gx - CELL, gy, gx, gy);
++  if (e & 2) put(gx, gy, gx + CELL, gy);
++  if (e & 4) put(gx, gy, gx, gy + CELL);
++}
++/** 从 (x,y) 朝 (c,s) 的姿势被墙顶出来，退到 limit 以内的空地。成功就改掉当前的车。 */
++function separate(x: number, y: number, c: number, s: number, limit: number): boolean {
++  const ox = x,
++    oy = y;
++  wallsNear(x, y);
++  for (let pass = 0; pass < 6; pass++) {
++    let moved = false;
++    for (let w = 0; w < WN; w++) {
++      const x1 = WA[w * 4] - x,
++        y1 = WA[w * 4 + 1] - y,
++        x2 = WA[w * 4 + 2] - x,
++        y2 = WA[w * 4 + 3] - y;
++      const ax = x1 * c + y1 * s,
++        ay = y1 * c - x1 * s,
++        bx = x2 * c + y2 * s,
++        by = y2 * c - x2 * s;
++      let deep = 0,
++        nx = 0,
++        ny = 0;
++      for (let part = 0; part < 4; part++)
++        if (partContact(ax, ay, bx, by, part) && cDepth > deep) (deep = cDepth), (nx = cNx), (ny = cNy);
++      if (deep <= 0) continue;
++      x += (nx * c - ny * s) * (deep + 0.001);
++      y += (nx * s + ny * c) * (deep + 0.001);
++      moved = true;
++      if (Math.hypot(x - ox, y - oy) > limit) return false;
++    }
++    if (!moved) break;
++  }
++  if (blocked(x, y, c, s)) return false;
++  px = x;
++  py = y;
++  pc = c;
++  ps = s;
++  return true;
++}
++function pivotExact(bx0: number, by0: number, travel: number): boolean {
++  wallsNear(bx0, by0);
++  let left = false,
++    right = false,
++    lx = 0,
++    ly = 0,
++    rx = 0,
++    ry = 0;
++  for (let w = 0; w < WN; w++) {
++    const x1 = WA[w * 4] - bx0,
++      y1 = WA[w * 4 + 1] - by0,
++      x2 = WA[w * 4 + 2] - bx0,
++      y2 = WA[w * 4 + 3] - by0;
++    const ax = x1 * pc + y1 * ps,
++      ay = y1 * pc - x1 * ps,
++      bx = x2 * pc + y2 * ps,
++      by = y2 * pc - x2 * ps;
++    if (partContact(ax, ay, bx, by, 2) || partContact(ax, ay, bx, by, 3)) return false;
++    if (partContact(ax, ay, bx, by, 0) && !left) (left = true), (lx = cPx), (ly = cPy);
++    if (partContact(ax, ay, bx, by, 1) && !right) (right = true), (rx = cPx), (ry = cPy);
++  }
++  if (left === right) return false;
++  const kx = left ? lx : rx,
++    ky = left ? ly : ry;
++  const hx = bx0 + kx * pc - ky * ps,
++    hy = by0 + kx * ps + ky * pc;
++  const turn = ((left ? -1 : 1) * travel) / 21;
++  const c = Math.cos(turn),
++    s = Math.sin(turn);
++  const qx = px - hx,
++    qy = py - hy;
++  const nx = hx + qx * c - qy * s,
++    ny = hy + qx * s + qy * c;
++  const nc = pc * c - ps * s,
++    ns = ps * c + pc * s;
++  if (!blocked(nx, ny, nc, ns)) {
++    px = nx;
++    py = ny;
++    pc = nc;
++    ps = ns;
++    return true;
++  }
++  return separate(nx, ny, nc, ns, Math.abs(travel) * 0.5 + 0.001);
++}
++/** 和引擎一样走一帧：先转，再分两小步开。 */
++function tickExact(steer: number, thr: number): void {
++  if (steer !== 0) {
++    const a = steer * TURN;
++    const ca = Math.cos(a),
++      sa = Math.sin(a);
++    const nc = pc * ca - ps * sa,
++      ns = ps * ca + pc * sa;
++    if (!blocked(px, py, nc, ns)) {
++      pc = nc;
++      ps = ns;
++    } else separate(px, py, nc, ns, 52 * Math.abs(a) + 0.01);
++  }
++  if (thr === 0) return;
++  const steps = Math.max(1, Math.ceil((MOVE * Math.abs(thr)) / 0.8));
++  const d = (MOVE * thr) / steps;
++  const c0 = pc,
++    s0 = ps;
++  void c0;
++  void s0;
++  for (let i = 0; i < steps; i++) {
++    const mx = pc * d,
++      my = ps * d;
++    if (!blocked(px + mx, py + my, pc, ps)) {
++      px += mx;
++      py += my;
++      continue;
++    }
++    if (pivotExact(px + mx, py + my, d)) continue;
++    if (!blocked(px + mx, py, pc, ps)) px += mx;
++    if (!blocked(px, py + my, pc, ps)) py += my;
++  }
++}
++
+ /** 往前推演 4 帧。没碰墙走快路，碰墙了细算。 */
+ function advance(steer: number, thr: number): void {
+   let nc = pc,
+@@ -610,6 +835,22 @@
+   B_OWNER = new Int16Array(MAXB),
+   B_KIND = new Uint8Array(MAXB);
+ let NB = 0;
++/** 前 FT 帧里每颗要紧的子弹每一帧的位置，复核时用。 */
++const FT = 48;
++const FX = new Float32Array(MAXB * (FT + 1)),
++  FY = new Float32Array(MAXB * (FT + 1));
++/** 自己这一枪的路线：前 9 行是“这一步就开火”的九种操作，后面是瞄准后再打的。 */
++const MAXQ = 9 + 12;
++const QX = new Float32Array(MAXQ * W),
++  QY = new Float32Array(MAXQ * W);
++const Q_FROM = new Int16Array(MAXQ),
++  Q_TO = new Int16Array(MAXQ);
++/** 每条开法的账。 */
++const SCORE = new Float64Array(MAXP),
++  FIRE = new Float32Array(MAXP),
++  SHOT = new Int16Array(MAXP),
++  BONUS = new Float32Array(MAXP),
++  DEAD = new Int16Array(MAXP);
+ /** 敌人可能打出来的子弹（虚拟）。 */
+ const MAXV = 90;
+ const VX = new Float32Array(MAXV * W),

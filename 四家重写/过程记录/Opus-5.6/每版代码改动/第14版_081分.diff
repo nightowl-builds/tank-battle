@@ -1,0 +1,113 @@
+--- 第13版
++++ 第14版
+@@ -46,6 +46,9 @@
+   tau: 40,
+   rush: 45,
+   open: 0.02,
++  openNear: 5,
++  stance: 1,
++  swarm: 0.006,
+ };
+ 
+ // ───────────────────────── 常数 ─────────────────────────
+@@ -1200,6 +1203,7 @@
+     this.quickMode = !rivals || cool > TICKS ? 0 : boom ? 2 : armed ? 1 : 0;
+     this.burst = this.quickMode === 2 ? Math.max(0, this.burstValue(o)) : 0;
+     this.readyAt = armed && !boom ? cool / TICKS : 999;
++    this.gun = armed ? 1 : 0.2;
+     // 剩的时间越少，命越不值钱：到点还没分出胜负，活着也没有分
+     const left = Math.max(1, ROUND - o.match.elapsed);
+     const worth = P.tau > 0 ? (1 - Math.exp(-left / P.tau)) / (1 - Math.exp(-ROUND / P.tau)) : 1;
+@@ -2690,7 +2694,16 @@
+     if (trap && this.goalWant > 0) score -= P.deadEnd * Math.min(3, trap);
+     // 岔路口好躲，过道和死角不好躲
+     const exits = this.maze!.exits;
+-    score += P.open * (0.6 * ROOMY[exits[last]] + 0.4 * ROOMY[exits[cellOf(PX[mid], PY[mid])]]) * this.life;
++    score += P.open * (0.6 * ROOMY[exits[last]] * this.heat(PX[end], PY[end]) + 0.4 * ROOMY[exits[cellOf(PX[mid], PY[mid])]] * this.heat(PX[mid], PY[mid])) * this.life;
++    if (P.swarm > 0) score -= P.swarm * (this.swarmAt(plan, Math.min(30, dead)) + this.swarmAt(plan, Math.min(60, dead))) * this.life;
++    if (P.stance > 0 && this.close.length) {
++      let sum = 0;
++      for (let i = 0; i < 3; i++) {
++        const k = STANCE_AT[i];
++        if (k < dead) sum += STANCE_W[i] * this.stanceAt(plan, k);
++      }
++      score += P.stance * sum;
++    }
+     // 离敌人近的时候，炮口最好已经朝着他会来的方向
+     if (this.watch) {
+       const i = plan * W + Math.min(12, dead),
+@@ -2699,6 +2712,64 @@
+     }
+     return score;
+   }
++  /** 敌人越近，“好不好躲”越要紧。 */
++  private heat(x: number, y: number): number {
++    let near = 1e9;
++    for (const f of this.foes) {
++      if (f.friend) continue;
++      const d = (f.x - x) * (f.x - x) + (f.y - y) * (f.y - y);
++      if (d < near) near = d;
++    }
++    return near > 90000 ? 1 : 1 + P.openNear * clamp((300 - Math.sqrt(near)) / 180, 0, 1);
++  }
++  /** 第 k 步时身边 110 像素里有几颗子弹。 */
++  private swarmAt(plan: number, k: number): number {
++    const x = PX[plan * W + k],
++      y = PY[plan * W + k];
++    let n = 0;
++    for (let q = 0; q < this.relevantCount; q++) {
++      const b = this.relevant[q];
++      if (k < B_FROM[b] || k > B_TO[b]) continue;
++      const dx = BX[b * W + k] - x,
++        dy = BY[b * W + k] - y;
++      if (dx * dx + dy * dy < 12100) n++;
++    }
++    return n;
++  }
++  /**
++   * 第 k 步时和视线里的敌人谁占上风：我对准了他、他没对准我，就是好位置；反过来就是送死。
++   * 数字来自录像统计：120 像素内我准他背，1.5 秒内杀他 28%、死 0.4%；我背他准，死 24%、杀 1%。
++   */
++  private stanceAt(plan: number, k: number): number {
++    const i = plan * W + k;
++    const x = PX[i],
++      y = PY[i];
++    let total = 0;
++    for (const e of this.close) {
++      const f = this.foes[e];
++      // 他：一半当他站着转过来，一半当他照现在的操作开
++      const row = e * M * W + k;
++      const fx = (f.x + EX[row]) * 0.5,
++        fy = (f.y + EY[row]) * 0.5;
++      const dx = fx - x,
++        dy = fy - y;
++      const d = Math.hypot(dx, dy);
++      if (d > 270 || d < 8) continue;
++      trace(x, y, dx / d, dy / d, d, 0);
++      if (TS[TN] < d - 9) continue;
++      const mine = Math.acos(clamp((dx * PC[i] + dy * PS[i]) / d, -1, 1));
++      const now = Math.acos(clamp(-(dx * f.c + dy * f.s) / d, -1, 1));
++      const his = Math.max(0, now - 0.08 * k);
++      const m = clamp((0.95 - mine) / 0.75, 0, 1),
++        h = clamp((0.95 - his) / 0.75, 0, 1);
++      const g = d < 90 ? 1 : d < 130 ? 1 - (0.65 * (d - 90)) / 40 : d < 200 ? 0.35 - (0.22 * (d - 130)) / 70 : 0.13 * (1 - (d - 200) / 70);
++      const armed = f.ammo > 0 || f.shots > 0;
++      total += g * (0.27 * m * (1 - h) * f.worth * this.gun - (armed ? 0.23 : 0.05) * (1 - m) * h * 1.3 * this.life);
++    }
++    return total;
++  }
++  /** 自己有没有子弹可打。 */
++  private gun = 1;
+   private watch: Foe | null = null;
+   private facing(x: number, y: number, c: number, s: number): number {
+     const f = this.watch!;
+@@ -2995,6 +3066,9 @@
+ ];
+ /** 一格有几个出口 → 有多好躲。 */
+ const ROOMY = [-2, -1.6, 0, 1, 1.25];
++/** 在哪几步看站位，各占多重。 */
++const STANCE_AT = [8, 18, 32];
++const STANCE_W = [0.35, 0.35, 0.3];
+ const FLEX_AT = 14;
+ const CX = new Float32Array(FLEX.length * W),
+   CY = new Float32Array(FLEX.length * W),

@@ -1,0 +1,55 @@
+--- 第14版
++++ 第15版
+@@ -1277,8 +1277,9 @@
+       }
+     }
+     // 随机开法；都会死就多试一些
++    const enough = Math.max(begun + this.budget, performance.now() + 0.35);
+     while (plan < MAXP - 1 && (count < P.plans || DEAD[bestPlan] < K)) {
+-      if ((plan & 3) === 0 && performance.now() - begun > this.budget) break;
++      if ((plan & 3) === 0 && performance.now() > enough) break;
+       if (this.rand() < 0.35) this.mutate(plan, bestPlan);
+       else this.randomPlan(plan);
+       consider(plan, -1, 0);
+@@ -2081,10 +2082,18 @@
+     const run = (s1: number, t1: number, d1: number, s2: number, t2: number) => {
+       if (row >= limit) return;
+       const at = begin();
++      let still = 0; // 这一段操作下已经顶死不动了，后面不用再算
+       for (let k = 1; k <= K; k++) {
+         if (k > pin) {
+-          if (k <= d1) advance(s1, t1);
+-          else advance(s2, t2);
++          const part = k <= d1 ? 1 : 2;
++          if (still !== part) {
++            const ox = px,
++              oy = py,
++              oc = pc;
++            if (part === 1) advance(s1, t1);
++            else advance(s2, t2);
++            still = Math.abs(px - ox) + Math.abs(py - oy) < 0.05 && Math.abs(pc - oc) < 0.002 ? part : 0;
++          }
+         }
+         EX[at + k] = px;
+         EY[at + k] = py;
+@@ -2993,8 +3002,10 @@
+     }
+     const N = 60;
+     const offset = this.rand() * ((2 * Math.PI) / N);
++    // 前面推演敌人花多了时间，也得留出一点来找枪
++    const stop = Math.max(begun + this.budget * 0.6, performance.now() + 0.7);
+     for (let i = 0; i < N; i++) {
+-      if ((i & 7) === 7 && performance.now() - begun > this.budget * 0.6) break;
++      if ((i & 7) === 7 && performance.now() > stop) break;
+       test(offset + (((i * 7) % N) * 2 * Math.PI) / N);
+     }
+     // 边开边转：不用停下来瞄
+@@ -3003,7 +3014,7 @@
+         s0 = Math.sin(me.angle);
+       for (const s of [1, -1])
+         for (const t of [1, -1]) {
+-          if (performance.now() - begun > this.budget * 0.6) break;
++          if (performance.now() > stop) break;
+           px = me.x;
+           py = me.y;
+           pc = c0;

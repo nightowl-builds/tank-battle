@@ -1,0 +1,85 @@
+--- 第2版
++++ 第3版
+@@ -8,7 +8,7 @@
+ type Shell = BotContext['bullets'][number];
+ type Pose = Point & { angle: number };
+ 
+-const PI = Math.PI, TAU = 2 * PI, STEP = 1 / 30, MAX = 48;
++const PI = Math.PI, TAU = 2 * PI, STEP = 1 / 30, MAX = 56;
+ const { min, max, abs, sin, cos, atan2, sqrt } = Math;
+ const sq = (n: number) => n * n;
+ const clamp = (x: number, a: number, b: number) => min(b, max(a, x));
+@@ -668,9 +668,9 @@
+       let gap=sqrt(ax*ax+ay*ay)-4.7;
+       if (X>12) gap=min(gap,sqrt(sq(max(0,X-23.7))+sq(max(0,Y-1.7)))-4);
+       gap-=r;
+-      if (gap<.94) return 30000+500*(MAX-k)+min(22,-gap)*8;
+-      risk+=.041*sq(max(0,18-gap))+.009*sq(max(0,31-gap));
+-      if (gap<5) risk+=10*sq(5-gap);
++      if (gap<.43) return 30000+500*(MAX-k)+min(22,-gap)*8;
++      risk+=.040*sq(max(0,13-gap))+.006*sq(max(0,29-gap));
++      if (gap<3) risk+=4*sq(3-gap);
+     }
+     for (const q of this.beams) if (k===q.k) {
+       const dx=x-q.x,dy=y-q.y;
+@@ -712,7 +712,7 @@
+           tx+=m.nx*(pen+.002);
+           ty+=m.ny*(pen+.002);
+           if (pen>.12) {
+-            cost+=decay*(2.5+pen*4.8);
++            cost+=decay*(1.9+pen*3.1);
+             slow+=pen;
+           }
+         }
+@@ -809,7 +809,7 @@
+         const d2=dx*dx+dy*dy;
+         if (d2<1600) space+=sq(40-sqrt(d2));
+       }
+-      const wall=space*(this.danger?.042:.024);
++      const wall=space*(this.danger?.028:.019);
+       cost+=wall*decay;
+       pose+=wall;
+     }
+@@ -823,7 +823,7 @@
+           if (d2<sq(47)) future+=sq(47-sqrt(d2))/(l-k+1);
+         }
+       }
+-      pose+=future*.17;
++      pose+=future*.089;
+     }
+     const value=cost+danger+pose;
+     return {x,y,angle:a,cost,value,steer,drive,slow,danger,first:first?id:parent.first};
+@@ -868,9 +868,9 @@
+     const root: Way={x:me.x,y:me.y,angle:me.angle,drive:this.lastDrive,steer:this.lastSteer,
+       first:0,value:0,cost:0,slow:0,danger:0};
+     const near=this.danger===2, combat=this.nearest<200;
+-    const layers=near ? 10 : this.danger ? 8 : combat ? 5 : 3;
+-    const width=near ? 16 : this.danger ? 10 : 4;
+-    const n=near ? 4 : 5;
++    const layers=near ? 10 : this.danger ? 10 : combat ? 4 : 3;
++    const width=near ? 17 : this.danger ? 10 : 5;
++    const n=5;
+     let beam=[root], choices: Way[]=[];
+     let best=root;
+     for (let h=0;h<layers;h++) {
+@@ -898,14 +898,19 @@
+       best=list[0];
+       if (best.danger || performance.now()>this.stop) break;
+       beam=[];
++      // Spread trajectories in position before filling in fine differences of heading.
++      const ceiling=best.value+550;
++      for (let pass=0; pass<2 && beam.length<width;pass++) {
+       for (const c of list) {
++        if (c.value>ceiling) break;
+         if (c.danger) break;
+         let distinct=true;
+         for (const w of beam) {
+-          if (sq(c.x-w.x)+sq(c.y-w.y)+sq(13*(c.angle-w.angle))<sq(near?12:15)) {distinct=false;break;}
++          if (sq(c.x-w.x)+sq(c.y-w.y)+sq((pass?24:12)*(c.angle-w.angle))<sq(pass?10:h===0?13:24)) {distinct=false;break;}
+         }
+         if (distinct) beam.push(c);
+         if (beam.length>=width) break;
++      }
+       }
+     }
+     return choices[best.first] || root;

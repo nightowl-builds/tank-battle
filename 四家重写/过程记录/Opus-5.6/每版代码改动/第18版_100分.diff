@@ -1,0 +1,342 @@
+--- 第17版
++++ 第18版
+@@ -49,6 +49,12 @@
+   openNear: 5,
+   stance: 1.6,
+   swarm: 0.006,
++  slow: 1.5,
++  race: 1,
++  swing: 0.05,
++  bluff: 0.7,
++  final: 1,
++  chase: 1.5,
+ };
+ 
+ // ───────────────────────── 常数 ─────────────────────────
+@@ -111,6 +117,35 @@
+ const HIT_PX = Float32Array.from({ length: 161 }, (_, d) => lookup(HIT_AT, d));
+ /** 每半帧步一格：第 i 格 = i 帧的反应时间。 */
+ const HURRY_TICK = Float32Array.from({ length: 301 }, (_, t) => lookup(HURRY, t / 120));
++
++/** 敌人炮口离我还差几弧度 → 几秒内会朝我开出一枪直射的机会（录像统计，按强手取值）。 */
++const AIM_T = [0, 0.13, 0.27, 0.4, 0.6, 0.8, 1, 1.5];
++const AIM_A = [0.1, 0.47, 1.05, 1.8, 2.7, 3.2];
++const AIM_P = [
++  [0.1, 0.42, 0.55, 0.58, 0.64, 0.68, 0.7, 0.75],
++  [0.02, 0.14, 0.3, 0.34, 0.44, 0.5, 0.53, 0.58],
++  [0, 0.01, 0.1, 0.17, 0.28, 0.4, 0.46, 0.52],
++  [0, 0, 0.01, 0.03, 0.14, 0.22, 0.3, 0.42],
++  [0, 0, 0, 0, 0.02, 0.09, 0.15, 0.28],
++  [0, 0, 0, 0, 0.01, 0.05, 0.1, 0.2],
++];
++const AIM_COLS = 46;
++/** 第 a 行（每行 0.1 弧度）第 k 步：到那时已经开过一枪的机会。 */
++const AIM = Float32Array.from({ length: 33 * AIM_COLS }, (_, i) => {
++  const a = ((i / AIM_COLS) | 0) / 10,
++    t = (i % AIM_COLS) * SDT;
++  let r = 0;
++  while (r < AIM_A.length - 2 && a > AIM_A[r + 1]) r++;
++  const u = Math.min(1, Math.max(0, (a - AIM_A[r]) / (AIM_A[r + 1] - AIM_A[r])));
++  const row = (q: number) =>
++    lookup(
++      AIM_T.map((x, j) => [x, AIM_P[q][j]]),
++      t,
++    );
++  return row(r) * (1 - u) + row(r + 1) * u;
++});
++/** 余弦 → 上表第几行的开头。 */
++const AIM_ROW = Int32Array.from({ length: 202 }, (_, i) => Math.min(32, Math.round(Math.acos(Math.min(1, Math.max(-1, i / 100 - 1))) * 10)) * AIM_COLS);
+ 
+ const wrap = (a: number): number => {
+   while (a > Math.PI) a -= 2 * Math.PI;
+@@ -892,6 +927,41 @@
+   }
+   TN++;
+   TS[TN] = s;
++}
++
++/** 两点之间有没有墙挡着子弹（墙头附近也算挡）。只用在两三格以内，比 trace 省。 */
++function clearLine(ax: number, ay: number, bx: number, by: number): boolean {
++  let cx = clamp((ax / CELL) | 0, 0, COLS - 1),
++    cy = clamp((ay / CELL) | 0, 0, ROWS - 1);
++  const tx = clamp((bx / CELL) | 0, 0, COLS - 1),
++    ty = clamp((by / CELL) | 0, 0, ROWS - 1);
++  const dx = bx - ax,
++    dy = by - ay;
++  for (let guard = 0; guard < 12 && (cx !== tx || cy !== ty); guard++) {
++    const gx = dx > 0 ? (cx + 1) * CELL : cx * CELL,
++      gy = dy > 0 ? (cy + 1) * CELL : cy * CELL;
++    const u = cx === tx ? 2 : (gx - ax) / dx,
++      v = cy === ty ? 2 : (gy - ay) / dy;
++    const w = CELLS[cy * COLS + cx];
++    if (u <= v) {
++      if (w & (dx > 0 ? 2 : 8)) return false;
++      const y = ay + dy * u,
++        o = y - cy * CELL;
++      const col = dx > 0 ? cx + 1 : cx;
++      if (o < BR && NODE[cy * NC + col]) return false;
++      if (o > CELL - BR && NODE[(cy + 1) * NC + col]) return false;
++      cx += dx > 0 ? 1 : -1;
++    } else {
++      if (w & (dy > 0 ? 4 : 1)) return false;
++      const x = ax + dx * v,
++        o = x - cx * CELL;
++      const line = dy > 0 ? cy + 1 : cy;
++      if (o < BR && NODE[line * NC + cx]) return false;
++      if (o > CELL - BR && NODE[line * NC + cx + 1]) return false;
++      cy += dy > 0 ? 1 : -1;
++    }
++  }
++  return true;
+ }
+ 
+ // ───────────────────────── 推演用的大数组 ─────────────────────────
+@@ -957,6 +1027,11 @@
+   AY = new Float32Array(MAXE * (DUEL + 1)),
+   AC = new Float32Array(MAXE * (DUEL + 1)),
+   AS = new Float32Array(MAXE * (DUEL + 1));
++/** 照某条开法打，敌人 e 到第 k 步还活着的机会（他站着转过来的情形）。 */
++const ALIVE = new Float32Array(MAXE * (DUEL + 1));
++/** 正在推演的那条开法：站进敌人 e 的枪口有多险、那一枪第几步出膛。 */
++const RISK_BY = new Float32Array(MAXE),
++  RISK_AT = new Int16Array(MAXE);
+ 
+ /** 子弹中心相对车心 (dx,dy)，车朝 (c,s)：离打中还差多少（负数 = 打中）。粗略到 1 像素。 */
+ function touches(dx: number, dy: number, c: number, s: number, margin: number): boolean {
+@@ -1563,6 +1638,8 @@
+       this.mateLeft--;
+       const from = Math.max(1, Math.ceil(t0 / TICKS));
+       if (this.trapped(e, from, this.lastStep, Math.min(K, far + 8))) bonus += P.mate * f.worth * (1 - far / 110);
++      // 细查下来他还有路可逃：那这一枪就没那么值钱
++      else bonus -= P.bluff * P.trapTop * (1 - Math.pow(f.doomed, P.trapPow)) * f.worth;
+     }
+     return bonus;
+   }
+@@ -1756,7 +1833,89 @@
+    * 照第 plan 条开，接下来 1 秒里和近处的敌人对枪，谁先对准、谁先进射程。
+    * ready = 我第几步起能开火。返回预期得分：打中他的机会减去被他打中的机会。
+    */
+-  private duel(plan: number, dead: number, ready: number): number {
++  private duel(plan: number, dead: number, ready: number, shotAt = 0): number {
++    const b = plan * W;
++    const last = Math.min(DUEL, dead - 1);
++    let total = 0;
++    for (const e of this.close) {
++      const f = this.foes[e];
++      const his = Math.max(1, Math.ceil(f.cooldown / SDT));
++      const armed = f.ammo > 0 || f.shots > 0;
++      const row = e * M * W,
++        a0 = e * (DUEL + 1);
++      const safe = Math.max(this.safeUntil, 0);
++      const vulnerable = f.aegis > 0 || f.magnet > 0 ? Math.ceil(Math.max(f.aegis, f.magnet) / SDT) : 0;
++      for (let h = 0; h < 3; h++) {
++        // 他：站在原地；朝我冲过来；照现在的操作继续开。炮口什么时候转过来、开不开枪，按录像统计的机会算
++        const weight = h === 0 ? 0.75 - P.charge : h === 1 ? P.charge : 0.25;
++        let mineBest = 0,
++          fired = 0,
++          both = 1,
++          value = 0,
++          fade = 1,
++          alive = 1;
++        for (let k = 1; k <= last; k++) {
++          fade *= 0.985;
++          const x = PX[b + k],
++            y = PY[b + k];
++          let ex = f.x,
++            ey = f.y;
++          if (h === 1) (ex = AX[a0 + k]), (ey = AY[a0 + k]);
++          else if (h === 2) (ex = EX[row + k]), (ey = EY[row + k]);
++          else ALIVE[a0 + k] = alive;
++          const dx = x - ex,
++            dy = y - ey;
++          const d2 = dx * dx + dy * dy;
++          if (d2 > 135 * 135) continue;
++          const d = Math.sqrt(d2);
++          const p = HIT_PX[d | 0];
++          let mine = 0,
++            theirs = 0,
++            now = fired;
++          if ((k >= ready || k === shotAt) && k > vulnerable && (p > mineBest || k === shotAt)) {
++            const mc = PC[b + k],
++              ms = PS[b + k];
++            const along = -(dx * mc + dy * ms),
++              side = dx * ms - dy * mc;
++            if (along > 0 && side < 12 && side > -12) mine = p;
++          }
++          if (armed && k >= his && k > safe) {
++            now = AIM[AIM_ROW[((1 + (dx * f.c + dy * f.s) / (d + 1e-6)) * 100) | 0] + k];
++            theirs = (Math.max(0, now - fired) + fired * 0.06) * p;
++          }
++          if (mine === 0 && theirs < 0.0015) continue;
++          if (!clearLine(ex, ey, x, y)) continue;
++          if (now > fired) fired = now;
++          if (k === shotAt) {
++            // 这一枪的好处别处算过了，这里只记他可能已经死了
++            both *= 1 - mine;
++            alive *= 1 - mine;
++            mine = 0;
++          }
++          const da = mine > mineBest ? mine - mineBest : 0;
++          if (da > 0) mineBest = mine;
++          value += both * fade * (da * f.worth - theirs * P.duelLife * this.life);
++          both *= (1 - da) * (1 - theirs);
++          alive *= 1 - da;
++        }
++        if (h === 0) for (let k = last + 1; k <= DUEL; k++) ALIVE[a0 + k] = alive;
++        total += weight * value;
++      }
++    }
++    return total * P.duel;
++  }
++  /** 站进敌人枪口的险：要是我多半先把他打死，就不用那么怕。 */
++  private danger(): number {
++    let worst = this.planRisk;
++    for (let e = 0; e < this.foes.length; e++) {
++      let r = RISK_BY[e];
++      if (r <= worst) continue;
++      if (P.race > 0 && this.close.includes(e)) r *= 1 - P.race * (1 - ALIVE[e * (DUEL + 1) + Math.min(DUEL, RISK_AT[e])]);
++      if (r > worst) worst = r;
++    }
++    return P.risk * worst * this.life;
++  }
++  private duelOld(plan: number, dead: number, ready: number): number {
+     const b = plan * W;
+     const last = Math.min(DUEL, dead - 1);
+     let total = 0;
+@@ -1840,24 +1999,25 @@
+     if (i >= 0) {
+       const shot = this.shots[i];
+       if (dead * TICKS <= shot.ticks) {
+-        SCORE[plan] = base;
++        ALIVE.fill(1);
++        SCORE[plan] = base - this.danger();
+         return;
+       }
+       const back = Math.min(this.ownHit(plan, QUICK + i, dead), this.pinnedHit(plan, Math.ceil(shot.ticks / TICKS)));
+       const gain = shot.value * Math.pow(P.aimDecay, shot.ticks / TICKS);
+-      const after = fight ? this.duel(plan, Math.min(dead, back), shot.ticks / TICKS + 14) : 0;
++      const after = (fight ? this.duel(plan, Math.min(dead, back), shot.ticks / TICKS + 14, Math.max(1, Math.ceil(shot.ticks / TICKS))) : 0) - this.danger();
+       if (back < dead) {
+         DEAD[plan] = back;
+         SCORE[plan] = this.judge(plan, back, o) + gain + after;
+       } else SCORE[plan] = base + gain + after;
+       return;
+     }
+-    SCORE[plan] = base + (fight ? this.duel(plan, dead, this.readyAt) : 0);
++    SCORE[plan] = base + (fight ? this.duel(plan, dead, this.readyAt) : 0) - this.danger();
+     if (!this.quickMode) return;
+     const row = this.quickRow(o, ST[plan * K], TH[plan * K]);
+     if (row < 0) return;
+     const back = Math.min(this.ownHit(plan, row, dead), this.pinnedHit(plan, 1));
+-    const with_ = (back < dead ? this.judge(plan, back, o) + BONUS[plan] : base) + this.quickV[row] + (fight ? this.duel(plan, Math.min(dead, back), 15) : 0);
++    const with_ = (back < dead ? this.judge(plan, back, o) + BONUS[plan] : base) + this.quickV[row] + (fight ? this.duel(plan, Math.min(dead, back), 15, 1) : 0) - this.danger();
+     if (with_ > SCORE[plan]) {
+       SCORE[plan] = with_;
+       FIRE[plan] = this.quickV[row];
+@@ -2061,6 +2221,8 @@
+       const e = order[rank];
+       const f = this.foes[e];
+       f.worth = f.friend ? -1.6 : 1 + 0.6 / Math.max(1, rivals);
++      // 最后一个对手：打掉他连本带利 3 分，扣掉“现在这样本来就能指望的分”
++      if (!f.friend && rivals === 1 && P.final > 0) f.worth = 3 - 1.8 * (1 - Math.exp(-Math.max(0, ROUND - o.match.elapsed) / 30));
+       if (f.shield) f.worth *= 0.35;
+       if (f.camo) f.worth *= 0.15;
+       const d = Math.hypot(f.x - me.x, f.y - me.y);
+@@ -2273,7 +2435,7 @@
+         V_TO[NV] = last;
+         V_E[NV] = e;
+         // 越晚才能打出来，越不用现在就躲
+-        V_W[NV] = 1 - (0.6 * t0) / 66;
++        V_W[NV] = P.slow > 0 ? Math.exp((-turn * TURN) / P.slow) * (1 - 0.4 * Math.min(1, cool / 66)) : 1 - (0.6 * t0) / 66;
+         if (V_TO[NV] >= V_FROM[NV]) NV++;
+       }
+       // 他也可能先冲过来再打：沿最短的路朝我开 0.4 秒、0.8 秒，到那儿再开火
+@@ -2344,6 +2506,11 @@
+       this.goalWeight = P.goal;
+       // 他打空了，我还有子弹：追上去
+       if (time < 70 && target.ammo <= 0 && target.shots <= 0 && me.ammo >= 2 && target.path < 500) this.goalWant = Math.min(this.goalWant, 70);
++      // 他的炮口没朝着我、我又打得了：趁机贴上去
++      if (P.chase > 0 && target.path < 300 && !target.shield && target.aegis <= 0 && target.magnet <= 0 && !target.camo && me.cooldown < 0.3 && (me.ammo >= 2 || me.powerShots > 0)) {
++        const off = Math.abs(wrap(this.lookAt(target.x, target.y, me.x, me.y) - target.a));
++        if (off > 1.1) (this.goalWant = 45), (this.goalWeight = P.goal * P.chase);
++      }
+       const left = ROUND - time;
+       if (left < P.rush) {
+         const hurry = clamp(1 - (left - 10) / Math.max(1, P.rush - 10), 0, 1);
+@@ -2622,6 +2789,7 @@
+     this.planNear = near + (P.tight / P.near) * tight;
+     // 站进敌人枪口的风险
+     let risk = 0;
++    RISK_BY.fill(0);
+     // 追着我的追踪弹：它跟着我这条开法拐弯
+     for (let q = 0; q < this.homers.length; q++) {
+       const from = this.homers[q];
+@@ -2668,7 +2836,8 @@
+         if (dx > 28 || dx < -28 || dy > 28 || dy < -28) continue;
+         if (touches(dx, dy, PC[i], PS[i], 0)) {
+           const r = V_W[v] * HURRY_TICK[(k - from) * TICKS];
+-          if (r > risk) risk = r;
++          const e = V_E[v];
++          if (r > RISK_BY[e]) (RISK_BY[e] = r), (RISK_AT[e] = from);
+           break;
+         }
+       }
+@@ -2708,7 +2877,6 @@
+     let score = 0;
+     if (dead < 999) score -= P.death * Math.pow(P.deathDecay, dead) * this.life;
+     score -= P.near * this.planNear * this.life;
+-    score -= P.risk * this.planRisk * this.life;
+     const end = plan * W + Math.min(K, dead);
+     const mid = plan * W + Math.min(K >> 1, dead);
+     score += this.goalWeight * (0.6 * this.potential(PX[end], PY[end]) + 0.4 * this.potential(PX[mid], PY[mid]));
+@@ -2782,7 +2950,7 @@
+       if (TS[TN] < d - 9) continue;
+       const mine = Math.acos(clamp((dx * PC[i] + dy * PS[i]) / d, -1, 1));
+       const now = Math.acos(clamp(-(dx * f.c + dy * f.s) / d, -1, 1));
+-      const his = Math.max(0, now - 0.08 * k);
++      const his = Math.max(0, now - P.swing * k);
+       const m = clamp((0.95 - mine) / 0.75, 0, 1),
+         h = clamp((0.95 - his) / 0.75, 0, 1);
+       const g = d < 90 ? 1 : d < 130 ? 1 - (0.65 * (d - 90)) / 40 : d < 200 ? 0.35 - (0.22 * (d - 130)) / 70 : 0.13 * (1 - (d - 200) / 70);
+@@ -2796,14 +2964,19 @@
+   /** 自己有没有子弹可打。 */
+   private gun = 1;
+   private pointer: Shot = { angle: 0, ticks: 0, value: 0, s: 0, t: 0 };
+-  /** 从 (x,y) 看，敌人 f 会从哪个方向过来：不隔弯就是直线方向，隔弯就是他必经的下一格。 */
++  /** 从 (x,y) 看，敌人 f 会从哪个方向过来。 */
+   private bearing(x: number, y: number, f: Foe): number {
+-    let dx = f.x - x,
+-      dy = f.y - y;
+-    const at = cellOf(x, y);
+-    if (DIST[f.cell * NN + at] >= 2) {
+-      let n = NEXT[f.cell * NN + at];
+-      const m = NEXT[f.cell * NN + n];
++    return this.lookAt(x, y, f.x, f.y);
++  }
++  /** 从 (x,y) 看，(tx,ty) 那辆车会从哪个方向过来：不隔弯就是直线方向，隔弯就是他必经的下一格。 */
++  private lookAt(x: number, y: number, tx: number, ty: number): number {
++    let dx = tx - x,
++      dy = ty - y;
++    const at = cellOf(x, y),
++      goal = cellOf(tx, ty);
++    if (DIST[goal * NN + at] >= 2) {
++      let n = NEXT[goal * NN + at];
++      const m = NEXT[goal * NN + n];
+       if (m % COLS === at % COLS || ((m / COLS) | 0) === ((at / COLS) | 0)) n = m;
+       dx = ((n % COLS) + 0.5) * CELL - x;
+       dy = (((n / COLS) | 0) + 0.5) * CELL - y;
+@@ -3076,12 +3249,12 @@
+         tried++;
+         const base = this.gainOf(o, s.x, s.y, s.angle, s.ticks);
+         if (base <= 0) continue;
+-        const extra = this.mateBonus(s.ticks);
+-        if (extra > 0) s.value += extra;
++        s.value += this.mateBonus(s.ticks);
+       }
+       found.sort((a, b) => b.value * Math.pow(P.aimDecay, b.ticks / TICKS) - a.value * Math.pow(P.aimDecay, a.ticks / TICKS));
+     }
+     for (const s of found) {
++      if (s.value <= 0) continue;
+       if (out.some((q) => q.t === s.t && Math.abs(wrap(q.angle - s.angle)) < 0.06)) continue;
+       this.ownPath(o, QUICK + out.length, s.x, s.y, s.angle, s.ticks);
+       out.push(s);

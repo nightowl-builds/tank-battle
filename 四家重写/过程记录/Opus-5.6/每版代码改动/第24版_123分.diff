@@ -1,0 +1,286 @@
+--- 第23版
++++ 第24版
+@@ -57,8 +57,8 @@
+   chase: 1.5,
+   few: 2,
+   first: 3,
+-  sharp: 1,
+-  gap: 0.5,
++  taper: 0.6,
++  early: 1,
+   extra: 2.4,
+   reserve: 2,
+   sure: 0.45,
+@@ -1272,8 +1272,16 @@
+     this.mines = o.mines;
+     this.safeUntil = Math.floor(Math.max(me.aegis ?? 0, me.magnet ?? 0) / SDT);
+     const danger = this.relevantCount + this.homers.length + this.beams.length > 0;
+-    // 上一次想完还是每条都会死：这次先花时间找活路，别的往后排
+-    const saved = this.doomed && P.escape > 0 && danger ? this.rescue(0, me.x, me.y, c0, s0, begun + P.first, this.doomAt - Math.round(elapsedTicks / TICKS)) : 0;
++    // 上一次想完还是每条都会死，或者原来的打算现在会死：先花时间找活路，别的往后排
++    let saved = 0;
++    if (P.escape > 0 && danger) {
++      let bad = this.doomed;
++      if (!bad && this.hasKeep && P.early > 0) {
++        this.recall(0, elapsedTicks);
++        bad = this.roll(0, me.x, me.y, c0, s0, o) < K;
++      }
++      if (bad) saved = this.rescue(0, me.x, me.y, c0, s0, begun + P.first);
++    }
+     this.loadFoes(o, begun);
+     this.loadThreats(o);
+     this.pickGoal(o, myCell);
+@@ -1323,12 +1331,7 @@
+     plan++;
+     // 接着上次的走
+     if (this.hasKeep) {
+-      const shift = Math.round(elapsedTicks / TICKS);
+-      for (let k = 0; k < K; k++) {
+-        const from = Math.min(K - 1, k + shift);
+-        ST[plan * K + k] = this.keepSteer[from];
+-        TH[plan * K + k] = this.keepThrottle[from];
+-      }
++      this.recall(plan, elapsedTicks);
+       consider(plan, -1, P.keep);
+       plan++;
+     }
+@@ -1373,7 +1376,7 @@
+       let live = 0;
+       for (let p = 0; p < plan; p++) if (DEAD[p] >= K) live++;
+       if (live <= P.few) {
+-        const rows = this.rescue(plan, me.x, me.y, c0, s0, Math.max(begun + this.budget + (DEAD[bestPlan] < K ? P.extra : 0), performance.now() + 0.8), DEAD[bestPlan]);
++        const rows = this.rescue(plan, me.x, me.y, c0, s0, Math.max(begun + this.budget + (DEAD[bestPlan] < K ? P.extra : 0), performance.now() + 0.8));
+         for (let q = 0; q < rows; q++) {
+           consider(plan, -1, 0);
+           plan++;
+@@ -1445,26 +1448,30 @@
+     }
+     this.hasKeep = true;
+     this.doomed = bestDead < K;
+-    this.doomAt = bestDead;
+     return this.emit(o, bestPlan, bestShot, bestFireNow, bestDead, cool);
++  }
++  /** 上次挑的开法扣掉已经走过的那几步，写进第 plan 行。 */
++  private recall(plan: number, elapsedTicks: number): void {
++    const shift = Math.round(elapsedTicks / TICKS);
++    for (let k = 0; k < K; k++) {
++      const from = Math.min(K - 1, k + shift);
++      ST[plan * K + k] = this.keepSteer[from];
++      TH[plan * K + k] = this.keepThrottle[from];
++    }
+   }
+   /** 上一次决策挑出来的开法也会死。 */
+   private doomed = false;
+-  private doomAt = 0;
+   private flexStamp = 1;
+   /** 第 k 步，正在推演的车会不会被子弹打中（ox、oy 是上一步的位置）。 */
+   private struck(k: number, ox: number, oy: number): boolean {
+     if (k <= this.safeUntil) return false;
+-    for (let q = 0; q < this.relevantCount; q++) {
+-      const b = this.relevant[q];
+-      if (k < B_FROM[b] || k > B_TO[b]) continue;
+-      if (B_OWNER[b] === this.myId && k <= B_OWN[b]) continue;
+-      const i = b * W + k;
+-      const dx = BX[i] - px,
+-        dy = BY[i] - py;
++    const first = k * MAXB;
++    for (let i = first, end = first + NEAR_N[k]; i < end; i++) {
++      const dx = NEAR_X[i] - px,
++        dy = NEAR_Y[i] - py;
+       if (dx * dx + dy * dy > 1100) continue;
+-      if (touches(dx, dy, pc, ps, this.gap)) return true;
+-      if (k > B_FROM[b] + 1 && touches((dx + BX[i - 1] - ox) * 0.5, (dy + BY[i - 1] - oy) * 0.5, pc, ps, this.gap)) return true;
++      if (touches(dx, dy, pc, ps, 0.9)) return true;
++      if (NEAR_PX[i] < 1e5 && touches((dx + NEAR_PX[i] - ox) * 0.5, (dy + NEAR_PY[i] - oy) * 0.5, pc, ps, 0.9)) return true;
+     }
+     return false;
+   }
+@@ -1480,8 +1487,6 @@
+     return false;
+   }
+   private mines: BotContext['mines'] = [];
+-  /** 推演里离子弹多近就算被打中。 */
+-  private gap = 0.9;
+   private myId = 0;
+   private safeUntil = 0;
+   /** 第 plan 条开法走到第 k0 步以后，随便换几种开法，有几成还能活到最后。 */
+@@ -1682,10 +1687,10 @@
+   }
+   private lastStep = 0;
+   /** 找活路：一遍没找到就换个次序、放宽名额再找，直到到点。路线写进第 plan 行起，返回写了几条。 */
+-  private rescue(plan: number, x: number, y: number, c: number, s: number, stop: number, hot: number): number {
++  private rescue(plan: number, x: number, y: number, c: number, s: number, stop: number): number {
+     let rows = 0;
+     for (let go = 0; go < 5 && plan + rows < MAXP - 8; go++) {
+-      rows += this.escape(plan + rows, x, y, c, s, stop, Math.min(56, P.escape + go * 12), hot < 24 && P.sharp > 0 ? Math.min(16, hot + 3) : 0);
++      rows += this.escape(plan + rows, x, y, c, s, stop, Math.min(56, P.escape + go * 8));
+       if (this.reached >= K || performance.now() > stop - 0.4) break;
+     }
+     return rows;
+@@ -1752,10 +1757,9 @@
+   private nodes = 0;
+   /**
+    * 逐层搜索逃生路线：眼前的 0.4 秒每 0.1 秒换一次操作，往后放粗。每层留下几十个分得开的落点。
+-   * hot > 0 表示子弹就在眼前：头 hot 步改成把“先这样开几步、再那样开”的两段操作全试一遍。
+    * 把活到最后（或活得最久）的几条写进第 plan 行起，头一个动作各不相同。返回写了几条。
+    */
+-  private escape(plan: number, x: number, y: number, c: number, s: number, stop: number, cap: number, hot: number): number {
++  private escape(plan: number, x: number, y: number, c: number, s: number, stop: number, cap: number): number {
+     const hazards = this.beams.length > 0 || this.mines.length > 0;
+     this.reached = 0;
+     this.nodes = 1;
+@@ -1770,65 +1774,16 @@
+     let step = 0,
+       layer = 0,
+       late = false;
+-    const spin = Math.floor(this.rand() * 9);
+-    if (hot > 0) {
+-      this.gap = P.gap;
+-      this.seen.clear();
+-      const next: number[] = [];
+-      // 第一段：九种操作各开几步，中途每一步都是可以换操作的岔口
+-      const forks: number[][] = [];
+-      for (let q = 0; q < 9; q++) {
+-        const m = (q * 4 + spin) % 9;
+-        let at = 0;
+-        const list: number[] = [];
+-        for (let k = 0; k < hot; k++) {
+-          at = this.branch(at, m, 1, k, 0, hazards);
+-          if (at < 0) break;
+-          list.push(at);
+-        }
+-        if (list.length === hot) next.push(list[hot - 1]);
+-        forks.push(list);
+-      }
+-      // 第二段：先试换得早的
+-      for (let w = 0; w < SWITCH.length && !late; w++) {
+-        const d = SWITCH[w];
+-        if (d >= hot) continue;
+-        for (const list of forks) {
+-          if (list.length < d) continue;
+-          if (performance.now() > stop) {
+-            late = true;
+-            break;
+-          }
+-          const from = list[d - 1];
+-          for (let m = 0; m < 9; m++) {
+-            if (m === XM[from] || this.nodes >= XMAX - 400) continue;
+-            const id = this.branch(from, m, hot - d, d, 4, hazards);
+-            if (id >= 0) next.push(id);
+-          }
+-        }
+-        if (next.length >= cap * 2) break;
+-      }
+-      this.gap = 0.9;
+-      if (!next.length) return 0;
+-      // 名额有限，隔着挑
+-      if (next.length > cap) {
+-        const some: number[] = [];
+-        for (let i = 0; i < cap; i++) some.push(next[Math.floor(((i + this.rand()) * next.length) / cap)]);
+-        front = some;
+-      } else front = next;
+-      step = hot;
+-      this.reached = step;
+-      while (layer < LAYER.length && LAYER_AT[layer] < step) layer++;
+-    }
+     for (; step < K && !late; layer++) {
+       const L = Math.min(K - step, layer < LAYER.length ? LAYER[layer] : 9);
+       this.seen.clear();
+       const turn = Math.floor(this.rand() * 9);
+       const wide = step < 12 ? 4 : 8;
+       const next: number[] = [];
++      const room = step >= 45 ? cap * P.taper * P.taper : step >= 22 ? cap * P.taper : cap;
+       for (let q = 0; q < 9 && !late; q++)
+         for (let i = 0; i < front.length; i++) {
+-          if (next.length >= cap || this.nodes >= XMAX) break;
++          if (next.length >= room || this.nodes >= XMAX) break;
+           if ((i & 7) === 0 && performance.now() > stop) {
+             late = true;
+             break;
+@@ -2444,6 +2399,32 @@
+       }
+     }
+     this.relevantCount = n;
++    this.fillNear(x, y, id);
++  }
++  /** 把每一步够得着我的子弹排成一列，推演的时候只查这几颗。 */
++  private fillNear(x: number, y: number, id: number): void {
++    NEAR_N.fill(0);
++    for (let q = 0; q < this.relevantCount; q++) {
++      const b = this.relevant[q];
++      const base = b * W;
++      const from = Math.max(1, B_FROM[b], B_OWNER[b] === id ? Math.ceil(B_OWN[b] + 0.001) : 1),
++        to = Math.min(K, B_TO[b]);
++      for (let k = from; k <= to; k++) {
++        const bx = BX[base + k],
++          by = BY[base + k];
++        const dx = bx - x,
++          dy = by - y,
++          reach = 3.6 * k + 44;
++        if (dx * dx + dy * dy > reach * reach) continue;
++        const i = k * MAXB + NEAR_N[k]++;
++        NEAR_X[i] = bx;
++        NEAR_Y[i] = by;
++        // 上一步的位置；刚出现的子弹没有上一步
++        NEAR_PX[i] = k > B_FROM[b] + 1 ? BX[base + k - 1] : 1e6;
++        NEAR_PY[i] = BY[base + k - 1];
++        NEAR_B[i] = b;
++      }
++    }
+   }
+ 
+   /** 敌人接下来半秒内可能打过来的子弹。 */
+@@ -2804,13 +2785,9 @@
+       if (dead < 999) break;
+       if (k <= aegis) continue;
+       if (k > immune)
+-        for (let q = 0; q < n; q++) {
+-          const b = this.relevant[q];
+-          if (k < B_FROM[b] || k > B_TO[b]) continue;
+-          if (B_OWNER[b] === myId && k <= B_OWN[b]) continue;
+-          const i = b * W + k;
+-          const dx = BX[i] - px,
+-            dy = BY[i] - py;
++        for (let i = k * MAXB, end = i + NEAR_N[k]; i < end; i++) {
++          const dx = NEAR_X[i] - px,
++            dy = NEAR_Y[i] - py;
+           const d2 = dx * dx + dy * dy;
+           if (d2 > 1600) continue;
+           if (k <= exactSteps) {
+@@ -2822,9 +2799,9 @@
+           if (touches(dx, dy, pc, ps, 0.9)) dead = k;
+           else {
+             // 半步处再查一次，别从车角漏过去
+-            const mx = (BX[i] + BX[i - 1]) * 0.5 - (px + ox) * 0.5,
+-              my = (BY[i] + BY[i - 1]) * 0.5 - (py + oy) * 0.5;
+-            if (k > B_FROM[b] + 1 && touches(mx, my, pc, ps, 0.9)) dead = k;
++            const mx = (dx + NEAR_PX[i] - ox) * 0.5,
++              my = (dy + NEAR_PY[i] - oy) * 0.5;
++            if (NEAR_PX[i] < 1e5 && touches(mx, my, pc, ps, 0.9)) dead = k;
+             else if (touches(dx, dy, pc, ps, 4.5)) {
+               if (near === 0) near = 1 - k / 90;
+               if (tight === 0 && k < 60 && touches(dx, dy, pc, ps, 2.2)) tight = 1 - k / 60;
+@@ -3358,9 +3335,6 @@
+ /** 逃生搜索的节点：位置、朝向、从哪来、用的哪种操作。 */
+ /** 逃生搜索每层走几步，加起来是 K。 */
+ const LAYER = [3, 3, 3, 3, 4, 6, 6, 8, 9, 9, 9, 9];
+-const LAYER_AT = LAYER.map((_, i) => LAYER.slice(0, i).reduce((a, b) => a + b, 0));
+-/** 眼前的子弹：第一段操作开几步以后换第二段。 */
+-const SWITCH = [3, 6, 1, 9, 2, 4, 12, 5, 7];
+ const XMAX = 1600;
+ const XH = new Float32Array(XMAX * 4);
+ const XX = new Float32Array(XMAX),
+@@ -3371,6 +3345,13 @@
+   XR = new Int8Array(XMAX),
+   XL = new Int8Array(XMAX),
+   XM = new Int8Array(XMAX);
++/** 每一步够得着我的子弹：位置、上一步的位置、是哪一颗。 */
++const NEAR_N = new Int16Array(W);
++const NEAR_X = new Float32Array(W * MAXB),
++  NEAR_Y = new Float32Array(W * MAXB),
++  NEAR_PX = new Float32Array(W * MAXB),
++  NEAR_PY = new Float32Array(W * MAXB);
++const NEAR_B = new Int16Array(W * MAXB);
+ const SX = new Float32Array(W),
+   SY = new Float32Array(W);
+ 

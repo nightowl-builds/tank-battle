@@ -1,0 +1,46 @@
+--- 第26版
++++ 第27版
+@@ -422,7 +422,7 @@
+       if (los && D<300) this.exposure++;
+       const v = t.camo ? 0 : 1;
+       let pinned=0;
+-      if (!t.camo && D<470 && this.obs.enemies.length>1) {
++      if (!t.camo && D<470 && this.obs.enemies.length>1 && this.obs.tanks.length>4) {
+         for(const b of this.obs.bullets) {
+           if((b.owner===t.id&&!b.bounces) || b.held!==undefined) continue;
+           const dx=t.x-b.x,dy=t.y-b.y;
+@@ -469,7 +469,7 @@
+     this.moving=0;
+     if (enemy) this.moving=(enemy.vx*(me.x-enemy.t.x)+enemy.vy*(me.y-enemy.t.y))/max(enemy.d,1);
+     if (enemy && buddy && support && support[at(enemy.t)]<6 &&
+-        (enemy.path>3 || !bad && group<=1 && buddy.ammo>0 && enemy.d>112)) this.help=1;
++        (enemy.path>3 || this.foes.length===1 && !bad && buddy.ammo>0 && enemy.d>112)) this.help=1;
+     this.spacing = (power ? 52 : strong ? 92 : late ? 109 : 151)
+       + (bad ? 85 : 0) + outnumbered * 38 + (me.ammo <= 1 && this.t < 69 ? 44 : 0);
+     if (enemy && !bad && !enemy.t.camo && enemy.d < 205 &&
+@@ -552,7 +552,7 @@
+     }
+     // 队友已经拉住一个敌人时，争取从侧面形成第二个射角。
+     // 目标在动，因此只把临时落点当作接敌前的转向参考。
+-    if (this.help && buddy && support && enemy && !bad && !strong &&
++    if (this.foes.length===1 && this.help && buddy && support && enemy && !bad && !strong &&
+         !this.targetItem && enemy.path>=3 && enemy.path<=9 && dest===enemy.t) {
+       const t=enemy.t;
+       const field=m.distances(at(t));
+@@ -618,13 +618,14 @@
+           this.spacing=power?42:85;
+           this.goalWeight=power?1.55:1.04;
+         } else if (enemy.los) {
+-          this.spacing=bad?245:this.help?132:duel?169:175;
++          this.spacing=bad?245:this.help?146:duel?169:175;
+           if(this.moving>53 && !this.help) this.spacing+=21;
+           this.goalWeight=clamp((enemy.d-this.spacing)/65,-.42,.83);
+         } else this.goalWeight=clamp(.34+(enemy.path-3)*.22,.28,1.15);
+       }
+     }
+-    if (this.help && !this.assault && !this.targetItem) {
++    if (this.foes.length>1 && this.help && combat && !this.assault) this.goalWeight*=1.19;
++    if (this.foes.length===1 && this.help && !this.assault && !this.targetItem) {
+       this.goalWeight*=1.25;
+       if(enemy && !bad && group<=1)this.spacing=132;
+     }

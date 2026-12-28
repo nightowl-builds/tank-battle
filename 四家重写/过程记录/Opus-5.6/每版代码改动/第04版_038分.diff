@@ -1,0 +1,732 @@
+--- 第3版
++++ 第4版
+@@ -29,6 +29,9 @@
+   deadEnd: 0.05,
+   aimDecay: 0.985,
+   plans: 110,
++  face: 0.06,
++  tight: 0.35,
++  push: 0.7,
+ };
+ 
+ // ───────────────────────── 常数 ─────────────────────────
+@@ -709,9 +712,16 @@
+     ps = ns;
+     return;
+   }
+-  halfStep(steer, thr);
+-  halfStep(steer, thr);
+-}
++  if (fine) {
++    precise(true);
++    for (let i = 0; i < TICKS; i++) tickExact(steer, thr);
++    precise(false);
++  } else {
++    halfStep(steer, thr);
++    halfStep(steer, thr);
++  }
++}
++let fine = false;
+ 
+ // ───────────────────────── 子弹路线 ─────────────────────────
+ const VMAX = 64;
+@@ -839,8 +849,9 @@
+ const FT = 48;
+ const FX = new Float32Array(MAXB * (FT + 1)),
+   FY = new Float32Array(MAXB * (FT + 1));
+-/** 自己这一枪的路线：前 9 行是“这一步就开火”的九种操作，后面是瞄准后再打的。 */
+-const MAXQ = 9 + 12;
++/** 自己这一枪的路线：前 QUICK 行是“这一步就开火”的几种操作，后面是瞄准后再打的。 */
++const QUICK = 16;
++const MAXQ = QUICK + 16;
+ const QX = new Float32Array(MAXQ * W),
+   QY = new Float32Array(MAXQ * W);
+ const Q_FROM = new Int16Array(MAXQ),
+@@ -852,7 +863,7 @@
+   BONUS = new Float32Array(MAXP),
+   DEAD = new Int16Array(MAXP);
+ /** 敌人可能打出来的子弹（虚拟）。 */
+-const MAXV = 90;
++const MAXV = 110;
+ const VX = new Float32Array(MAXV * W),
+   VY = new Float32Array(MAXV * W);
+ const V_FROM = new Int16Array(MAXV),
+@@ -962,15 +973,30 @@
+   return K;
+ }
+ 
+-// 敌人的躲法表：第一段（转、走、几步），第二段（转、走）。
++/** 当前折线逐帧取样（前 FT 帧），写进 FX、FY 第 row 行。 */
++function sampleTicks(row: number, speed: number, t0: number): void {
++  let seg = 0;
++  const base = row * (FT + 1);
++  const end = TS[TN];
++  for (let t = Math.max(0, Math.ceil(t0)); t <= FT; t++) {
++    const s = Math.min(end, (speed * (t - t0)) / 120);
++    while (seg < TN - 1 && TS[seg + 1] <= s) seg++;
++    const d = s - TS[seg];
++    FX[base + t] = TX[seg] + UX[seg] * d;
++    FY[base + t] = TY[seg] + UY[seg] * d;
++  }
++}
++
++// 敌人的躲法表：第一段（转、走、几步），第二段（转、走）。前面的更常见。
+ const MOVES: readonly (readonly number[])[] = (() => {
+   const list: number[][] = [];
+-  for (const t of [1, -1])
+-    for (const s of [-1, 0, 1])
+-      for (const d of s === 0 ? [72] : [5, 9, 14]) list.push([s, t, d, 0, t]);
+-  for (const t of [1, -1]) for (const s of [-1, 1]) for (const d of [7, 12]) list.push([s, 0, d, 0, t]);
++  for (const t of [1, -1]) list.push([0, t, 72, 0, t]);
++  for (const d of [9, 5, 14]) {
++    for (const t of [1, -1]) for (const s of [-1, 1]) list.push([s, t, d, 0, t]);
++    if (d === 9) list.push([0, 0, 72, 0, 0]);
++  }
++  for (const d of [12, 7]) for (const t of [1, -1]) for (const s of [-1, 1]) list.push([s, 0, d, 0, t]);
+   for (const t of [1, -1]) for (const s of [-1, 1]) list.push([s, t, 8, -s, t]);
+-  list.push([0, 0, 72, 0, 0]);
+   return list;
+ })();
+ 
+@@ -1003,6 +1029,9 @@
+   angle: number;
+   ticks: number;
+   value: number;
++  /** 边开边转的枪：转向和油门；停着瞄的是 0、0。 */
++  s: number;
++  t: number;
+ }
+ 
+ export class ContestantBot extends AbstractPlayer {
+@@ -1092,42 +1121,33 @@
+     const infinite = o.match.elapsed >= 70;
+     const rivals = this.foes.some((f) => !f.friend);
+     const boom = this.myFrag >= 0 && rivals;
+-    const shots = armed && rivals && !boom ? this.scanShots(o, cool, infinite) : [];
++    this.price = this.ammoPrice(o, infinite);
++    this.quickN = 0;
++    this.quickMode = !rivals || cool > TICKS ? 0 : boom ? 2 : armed ? 1 : 0;
++    this.burst = this.quickMode === 2 ? Math.max(0, this.burstValue(o)) : 0;
++    const shots = armed && rivals && !boom ? this.scanShots(o, cool, begun) : [];
++    this.shots = shots;
+ 
+     // ── 逐条推演自己的开法 ──
+     let best = -1e9,
+       bestPlan = 0,
+-      bestShot: Shot | null = null,
+-      bestFireNow = 0,
+-      bestDead = 999,
+       count = 0;
+-    const consider = (plan: number, shot: Shot | null, fireValue: number, bonus: number) => {
++    const consider = (plan: number, shot: number, bonus: number) => {
+       const dead = this.roll(plan, me.x, me.y, c0, s0, o);
+-      const score = this.judge(plan, dead, o) + bonus + (shot ? shot.value * Math.pow(P.aimDecay, shot.ticks / TICKS) : 0) + fireValue;
+-      if (score > best) {
+-        best = score;
++      SHOT[plan] = shot;
++      BONUS[plan] = bonus;
++      this.account(plan, dead, o);
++      if (SCORE[plan] > best) {
++        best = SCORE[plan];
+         bestPlan = plan;
+-        bestShot = shot;
+-        bestFireNow = fireValue;
+-        bestDead = dead;
+       }
+       count++;
+     };
+-    // 第一步就能打的枪：按开头的转向和油门分别算好。
+-    const quick = new Float64Array(9);
+-    if (boom && cool <= TICKS) quick.fill(Math.max(0, this.burstValue(o)));
+-    else if (armed && rivals && cool <= TICKS) this.quickShots(o, c0, s0, quick, infinite);
+ 
+     let plan = 0;
+-    const quickOf = (p: number) => {
+-      const a = ST[p * K],
+-        b = TH[p * K];
+-      if ((a !== 0 && a !== 1 && a !== -1) || (b !== 0 && b !== 1 && b !== -1)) return 0;
+-      return quick[(a + 1) * 3 + b + 1];
+-    };
+     // 停住
+     this.fill(plan, 0, 0, K, 0, 0, 0, 0, 0);
+-    consider(plan, null, quickOf(plan), 0);
++    consider(plan, -1, 0);
+     plan++;
+     // 接着上次的走
+     if (this.hasKeep) {
+@@ -1137,20 +1157,20 @@
+         ST[plan * K + k] = this.keepSteer[from];
+         TH[plan * K + k] = this.keepThrottle[from];
+       }
+-      consider(plan, null, quickOf(plan), P.keep);
++      consider(plan, -1, P.keep);
+       plan++;
+     }
+     // 去目标
+     for (const gear of [1, -1]) {
+       this.drive(plan, me.x, me.y, c0, s0, this.goalCell, this.goalX, this.goalY, gear);
+-      consider(plan, null, quickOf(plan), 0);
++      consider(plan, -1, 0);
+       plan++;
+     }
+     // 瞄准开枪
+-    for (const shot of shots) {
++    for (let i = 0; i < shots.length; i++) {
+       for (let v = 0; v < 3; v++) {
+-        this.aim(plan, me.angle, shot, v);
+-        consider(plan, shot, 0, 0);
++        this.aim(plan, me.angle, shots[i], v);
++        consider(plan, i, 0);
+         plan++;
+       }
+     }
+@@ -1161,18 +1181,33 @@
+         gy = (((id / COLS) | 0) + 0.5) * CELL;
+       for (const gear of [1, -1]) {
+         this.drive(plan, me.x, me.y, c0, s0, id, gx, gy, gear);
+-        consider(plan, null, quickOf(plan), 0);
++        consider(plan, -1, 0);
+         plan++;
+       }
+     }
+     // 随机开法；都会死就多试一些
+-    while (plan < MAXP - 1 && (count < P.plans || bestDead < K)) {
++    while (plan < MAXP - 1 && (count < P.plans || DEAD[bestPlan] < K)) {
+       if ((plan & 3) === 0 && performance.now() - begun > P.budget) break;
+-      if (this.rand() < 0.35 && best > -1e8) this.mutate(plan, bestPlan);
++      if (this.rand() < 0.35) this.mutate(plan, bestPlan);
+       else this.randomPlan(plan);
+-      consider(plan, null, quickOf(plan), 0);
++      consider(plan, -1, 0);
+       plan++;
+     }
++    // 复核：挑中的那条按引擎逐帧再走一遍，不成立就换下一条。
++    const total = plan;
++    for (let pass = 0; pass < 7; pass++) {
++      bestPlan = 0;
++      for (let p = 1; p < total; p++) if (SCORE[p] > SCORE[bestPlan]) bestPlan = p;
++      if (CHECKED[bestPlan] === this.checkStamp) break;
++      if (pass > 1 && performance.now() - begun > P.budget + 1) break;
++      CHECKED[bestPlan] = this.checkStamp;
++      this.account(bestPlan, this.roll(bestPlan, me.x, me.y, c0, s0, o, true), o);
++    }
++    this.checkStamp++;
++    best = SCORE[bestPlan];
++    const bestShot = SHOT[bestPlan] >= 0 ? shots[SHOT[bestPlan]] : null,
++      bestFireNow = FIRE[bestPlan],
++      bestDead = DEAD[bestPlan];
+ 
+     for (let k = 0; k < K; k++) {
+       this.keepSteer[k] = ST[bestPlan * K + k];
+@@ -1180,6 +1215,105 @@
+     }
+     this.hasKeep = true;
+     return this.emit(o, bestPlan, bestShot, bestFireNow, bestDead, cool);
++  }
++  private checkStamp = 1;
++  private shots: Shot[] = [];
++  private price = 0;
++  private burst = 0;
++  /** 0 这一步打不了；1 能开枪；2 能引爆自己的破片弹。 */
++  private quickMode = 0;
++  private quickN = 0;
++  private quickS = new Float64Array(QUICK);
++  private quickT = new Float64Array(QUICK);
++  private quickV = new Float64Array(QUICK);
++  /** 开头这一步用 (s,t) 开、最后一帧开火，值多少；返回第几行，-1 = 不值得。 */
++  private quickRow(o: BotContext, s: number, t: number): number {
++    for (let i = 0; i < this.quickN; i++) if (Math.abs(this.quickS[i] - s) < 0.03 && Math.abs(this.quickT[i] - t) < 0.03) return this.quickV[i] > 0 ? i : -1;
++    if (this.quickN >= QUICK) return -1;
++    const i = this.quickN++;
++    const me = o.self;
++    this.quickS[i] = s;
++    this.quickT[i] = t;
++    if (this.quickMode === 2) {
++      this.quickV[i] = this.burst;
++      Q_FROM[i] = 999;
++      return this.burst > 0 ? i : -1;
++    }
++    px = me.x;
++    py = me.y;
++    pc = Math.cos(me.angle);
++    ps = Math.sin(me.angle);
++    fine = true;
++    advance(s, t);
++    fine = false;
++    const x = px,
++      y = py,
++      a = Math.atan2(ps, pc);
++    const value = this.gainOf(o, x, y, a, TICKS) - this.price;
++    this.quickV[i] = value;
++    if (value <= 0) return -1;
++    this.ownPath(o, i, x, y, a, TICKS);
++    return i;
++  }
++  /** 把自己这一枪的弹道存进第 row 行，好查它会不会弹回来打到自己。 */
++  private ownPath(o: BotContext, row: number, x: number, y: number, a: number, t0: number): void {
++    const me = o.self;
++    const special = me.powerShots > 0 ? me.power : null;
++    Q_FROM[row] = 999;
++    if (special && special !== 'scatter' && special !== 'rapid') return;
++    trace(x, y, Math.cos(a), Math.sin(a), MUZZLE + SHELL_SPEED * K * SDT, 60);
++    Q_TO[row] = sampleInto(QX, QY, row, SHELL_SPEED, t0, MUZZLE);
++    if (TN > 1) Q_FROM[row] = Math.ceil((t0 + ((TS[1] - MUZZLE) * 120) / SHELL_SPEED) / TICKS);
++  }
++  /** 照第 plan 条开，自己第 row 行那一枪第几步弹回来打中自己。 */
++  private ownHit(plan: number, row: number, until: number): number {
++    const from = Q_FROM[row] + 1;
++    if (from >= 999) return 999;
++    const to = Math.min(until - 1, Q_TO[row], K);
++    const a = row * W,
++      b = plan * W;
++    for (let k = from; k <= to; k++) {
++      const dx = QX[a + k] - PX[b + k],
++        dy = QY[a + k] - PY[b + k];
++      if (dx * dx + dy * dy > 1600) continue;
++      if (touches(dx, dy, PC[b + k], PS[b + k], 1.3)) return k;
++      const mx = (dx + QX[a + k - 1] - PX[b + k - 1]) * 0.5,
++        my = (dy + QY[a + k - 1] - PY[b + k - 1]) * 0.5;
++      if (k > from && touches(mx, my, PC[b + k], PS[b + k], 1.3)) return k;
++    }
++    return 999;
++  }
++  /** 给第 plan 条开法记账：活命、风险、位置，再看要不要顺手开火。 */
++  private account(plan: number, dead: number, o: BotContext): void {
++    DEAD[plan] = dead;
++    FIRE[plan] = 0;
++    const base = this.judge(plan, dead, o) + BONUS[plan];
++    const i = SHOT[plan];
++    if (i >= 0) {
++      const shot = this.shots[i];
++      if (dead * TICKS <= shot.ticks) {
++        SCORE[plan] = base;
++        return;
++      }
++      const back = this.ownHit(plan, QUICK + i, dead);
++      const gain = shot.value * Math.pow(P.aimDecay, shot.ticks / TICKS);
++      if (back < dead) {
++        DEAD[plan] = back;
++        SCORE[plan] = this.judge(plan, back, o) + gain;
++      } else SCORE[plan] = base + gain;
++      return;
++    }
++    SCORE[plan] = base;
++    if (!this.quickMode) return;
++    const row = this.quickRow(o, ST[plan * K], TH[plan * K]);
++    if (row < 0) return;
++    const back = this.ownHit(plan, row, dead);
++    const with_ = (back < dead ? this.judge(plan, back, o) + BONUS[plan] : base) + this.quickV[row];
++    if (with_ > base) {
++      SCORE[plan] = with_;
++      FIRE[plan] = this.quickV[row];
++      if (back < dead) DEAD[plan] = back;
++    }
+   }
+ 
+   // ───────────── 输出 ─────────────
+@@ -1196,13 +1330,17 @@
+       const n = shot.ticks;
+       const turn = wrap(shot.angle - me.angle);
+       const turnTicks = Math.ceil(Math.abs(turn) / TURN - 1e-6);
+-      if (n <= TICKS) {
++      if (shot.t !== 0) {
++        // 边开边转
++        if (n <= TICKS) segments.push({ ticks: TICKS - 1, steer: shot.s, throttle: shot.t }, { ticks: 1, steer: shot.s, throttle: shot.t, fire: 'once' });
++        else segments.push({ ticks: TICKS, steer: shot.s, throttle: shot.t });
++      } else if (n <= TICKS) {
+         // 这一步里转到位并开火：前面的帧转满，最后一帧补齐零头。
+         const rate = n > 0 ? clamp(turn / (n * TURN), -1, 1) : 0;
+         if (n > 1) segments.push({ ticks: n - 1, steer: rate });
+         segments.push({ ticks: 1, steer: rate, fire: 'once' });
+       } else {
+-        const ticks = Math.min(TICKS, Math.max(1, turnTicks));
++        const ticks = Math.min(TICKS, Math.max(1, turnTicks > 0 ? turnTicks : n));
+         segments.push({ ticks, steer: turnTicks > 0 ? clamp(turn / (Math.max(turnTicks, 1) * TURN), -1, 1) : 0 });
+       }
+     } else {
+@@ -1228,6 +1366,8 @@
+       if (NB >= MAXB) return;
+       const horizon = Math.min(seconds, K * SDT);
+       trace(x, y, vx / speed, vy / speed, speed * horizon + 0.01, 60);
++      if (Math.abs(x - me.x) < 160 && Math.abs(y - me.y) < 160) sampleTicks(NB, speed, t0);
++      else FX[NB * (FT + 1) + FT] = 1e6;
+       const last = sampleInto(BX, BY, NB, speed, t0, 0);
+       B_FROM[NB] = Math.ceil(t0 / TICKS);
+       let own = fresh ? (TN > 1 ? Math.floor(TS[1] / (speed * SDT)) : 999) : 0;
+@@ -1288,6 +1428,7 @@
+             BY[base + k] = homer.y;
+           }
+           B_FROM[NB] = 0;
++          FX[NB * (FT + 1) + FT] = 1e6;
+           B_OWN[NB] = b.bounces === 0 ? 24 : 0;
+           B_TO[NB] = last;
+           B_OWNER[NB] = b.owner;
+@@ -1322,6 +1463,7 @@
+     if (NB >= MAXB) return;
+     trace(x, y, ux, uy, speed * life, 60);
+     const t0 = delay * 120;
++    sampleTicks(NB, speed, t0);
+     B_TO[NB] = sampleInto(BX, BY, NB, speed, t0, 0);
+     B_FROM[NB] = Math.ceil(t0 / TICKS);
+     B_OWN[NB] = B_FROM[NB];
+@@ -1368,13 +1510,21 @@
+       f.worth = f.friend ? -1.6 : 1 + 0.6 / Math.max(1, rivals);
+       if (f.shield) f.worth *= 0.35;
+       if (f.camo) f.worth *= 0.15;
+-      this.rollFoe(e, f);
++      // 远的打不着，少推几条；太远就不推。
++      const d = Math.hypot(f.x - me.x, f.y - me.y);
++      const beam = me.power === 'laser' || me.power === 'rail';
++      this.rollFoe(e, f, d < 300 ? M : d < 420 ? 22 : beam ? 8 : 0);
+     }
+     void myCell;
+   }
+ 
+-  private rollFoe(e: number, f: Foe): void {
++  private rollFoe(e: number, f: Foe, limit: number): void {
+     let row = 0;
++    if (limit === 0) {
++      E_N[e] = 0;
++      f.doomed = 0;
++      return;
++    }
+     const begin = () => {
+       px = f.x;
+       py = f.y;
+@@ -1389,7 +1539,7 @@
+     };
+     const pin = Math.ceil(f.pinned / SDT);
+     const run = (s1: number, t1: number, d1: number, s2: number, t2: number) => {
+-      if (row >= M) return;
++      if (row >= limit) return;
+       const at = begin();
+       for (let k = 1; k <= K; k++) {
+         if (k > pin) {
+@@ -1407,13 +1557,13 @@
+     run(f.steer, f.throttle, 5, 0, f.throttle);
+     run(f.steer, f.throttle, 12, 0, f.throttle);
+     run(f.steer, f.throttle, 4, 0, 0);
+-    for (const m of MOVES) run(m[0], m[1], m[2], m[3], m[4]);
+     // 去附近的格子
+     const w = CELLS[f.cell];
+-    for (let k = 0; k < 4 && row < M; k++) {
++    const nav = Math.min(limit >> 1, 12);
++    for (let k = 0; k < 4 && row < nav; k++) {
+       if (w & (1 << k)) continue;
+       const to = k === 0 ? f.cell - COLS : k === 1 ? f.cell + 1 : k === 2 ? f.cell + COLS : f.cell - 1;
+-      for (let q = 0; q < 4 && row < M; q++) {
++      for (let q = 0; q < 4 && row < nav; q++) {
+         if (CELLS[to] & (1 << q)) continue;
+         const far = q === 0 ? to - COLS : q === 1 ? to + 1 : q === 2 ? to + COLS : to - 1;
+         if (far === f.cell) continue;
+@@ -1435,6 +1585,7 @@
+         row++;
+       }
+     }
++    for (const m of MOVES) run(m[0], m[1], m[2], m[3], m[4]);
+     E_N[e] = row;
+     // 每一步所有推演的外框，用来快速排除
+     for (let k = 0; k <= K; k++) {
+@@ -1543,6 +1694,46 @@
+         V_W[NV] = 1 - (0.6 * t0) / 66;
+         if (V_TO[NV] >= V_FROM[NV]) NV++;
+       }
++      // 他也可能先冲过来再打：沿最短的路朝我开 0.4 秒、0.8 秒，到那儿再开火
++      if (f.path > 420 || P.push <= 0) continue;
++      const mine = cellOf(me.x, me.y);
++      px = f.x;
++      py = f.y;
++      pc = f.c;
++      ps = f.s;
++      for (let k = 1; k <= 24; k++) {
++        this.driveStep(mine, me.x, me.y, 1, -1, 0);
++        if (k !== 12 && k !== 24) continue;
++        const qx = px,
++          qy = py,
++          qa = Math.atan2(ps, pc),
++          kc = pc,
++          ks = ps;
++        const ex = me.x - qx,
++          ey = me.y - qy;
++        const away = Math.hypot(ex, ey);
++        if (away < 260) {
++          const face = Math.atan2(ey, ex);
++          const gap = clamp(20 / Math.max(away - 20, 30), 0.09, 0.32);
++          for (let i = -2; i <= 2 && NV < MAXV; i++) {
++            const angle = face + i * gap;
++            const t0 = Math.max(k * TICKS + Math.abs(wrap(angle - qa)) / TURN, cool);
++            if (t0 > 130) continue;
++            trace(qx, qy, Math.cos(angle), Math.sin(angle), MUZZLE + 130, 1);
++            if (TN > 1 && TS[1] < MUZZLE) continue;
++            const last = sampleInto(VX, VY, NV, SHELL_SPEED, t0, MUZZLE);
++            V_FROM[NV] = Math.ceil(t0 / TICKS);
++            V_TO[NV] = last;
++            V_E[NV] = e;
++            V_W[NV] = P.push * (1 - (0.6 * t0) / 130);
++            if (last >= V_FROM[NV]) NV++;
++          }
++        }
++        px = qx;
++        py = qy;
++        pc = kc;
++        ps = ks;
++      }
+     }
+   }
+ 
+@@ -1576,6 +1767,8 @@
+       this.goalWant = 0;
+       this.goalWeight = 0;
+     }
++    this.watch = target && target.path < 420 ? target : null;
++    if (me.aegis && me.aegis > 0.6) this.goalWant = Math.min(this.goalWant, 80);
+     // 道具
+     let bestGain = 0;
+     for (const p of o.powerups) {
+@@ -1697,6 +1890,10 @@
+   private aim(plan: number, angle: number, shot: Shot, variant: number): void {
+     const turn = wrap(shot.angle - angle);
+     const steps = Math.ceil(shot.ticks / TICKS);
++    if (shot.t !== 0) {
++      this.fill(plan, shot.s, shot.t, steps, variant === 2 ? -shot.s : 0, variant === 1 ? -shot.t : shot.t, variant === 2 ? 8 : K, 0, shot.t);
++      return;
++    }
+     const turnTicks = Math.abs(turn) / TURN;
+     for (let k = 0; k < K; k++) {
+       let s = 0,
+@@ -1728,7 +1925,7 @@
+   private planNear = 0;
+   private planRisk = 0;
+   /** 推演第 plan 条开法，返回第几步被打中（没有就是 999）。 */
+-  private roll(plan: number, x: number, y: number, c: number, s: number, o: BotContext): number {
++  private roll(plan: number, x: number, y: number, c: number, s: number, o: BotContext, exact = false): number {
+     px = x;
+     py = y;
+     pc = c;
+@@ -1747,14 +1944,48 @@
+     let dead = 999;
+     const beams = this.beams;
+     const n = this.relevantCount;
++    const exactSteps = exact ? FT / TICKS : 0;
++    let stuckS = 9,
++      stuckT = 9;
++    let tight = 0;
+     for (let k = 1; k <= K; k++) {
+       const ox = px,
+         oy = py;
+-      advance(ST[ctl + k - 1], TH[ctl + k - 1]);
++      const us = ST[ctl + k - 1],
++        ut = TH[ctl + k - 1];
++      if (k <= exactSteps) {
++        // 逐帧：先动车，再动子弹，和引擎的先后一样
++        precise(true);
++        for (let i = 1; i <= TICKS; i++) {
++          tickExact(us, ut);
++          if (k <= aegis || k <= immune || dead < 999) continue;
++          const t = (k - 1) * TICKS + i;
++          for (let q = 0; q < n; q++) {
++            const b = this.relevant[q];
++            if (t <= B_FROM[b] * TICKS || k > B_TO[b] + 1) continue;
++            if (B_OWNER[b] === myId && k <= B_OWN[b]) continue;
++            const j = b * (FT + 1) + t;
++            if (FX[b * (FT + 1) + FT] > 1e5) continue;
++            const dx = FX[j] - px,
++              dy = FY[j] - py;
++            if (dx * dx + dy * dy > 1100) continue;
++            if (touches(dx, dy, pc, ps, 0.35) || touches(FX[j - 1] - px, FY[j - 1] - py, pc, ps, 0.35)) dead = k;
++          }
++        }
++        precise(false);
++      } else if (us !== stuckS || ut !== stuckT) {
++        const qc = pc;
++        fine = k <= 14;
++        advance(us, ut);
++        // 顶着墙一动不动：操作不变就不用再算
++        if (px === ox && py === oy && pc === qc) (stuckS = us), (stuckT = ut);
++        else stuckS = 9;
++      }
+       PX[at + k] = px;
+       PY[at + k] = py;
+       PC[at + k] = pc;
+       PS[at + k] = ps;
++      if (dead < 999) break;
+       if (k <= aegis) continue;
+       if (k > immune)
+         for (let q = 0; q < n; q++) {
+@@ -1766,13 +1997,22 @@
+             dy = BY[i] - py;
+           const d2 = dx * dx + dy * dy;
+           if (d2 > 1600) continue;
++          if (k <= exactSteps) {
++            // 帧级已经查过，这里只看贴得多近
++            if (tight === 0 && touches(dx, dy, pc, ps, 1.6)) tight = 1 - k / 60;
++            if (near === 0 && touches(dx, dy, pc, ps, 4.5)) near = 1 - k / 90;
++            continue;
++          }
+           if (touches(dx, dy, pc, ps, 0.9)) dead = k;
+           else {
+             // 半步处再查一次，别从车角漏过去
+             const mx = (BX[i] + BX[i - 1]) * 0.5 - (px + ox) * 0.5,
+               my = (BY[i] + BY[i - 1]) * 0.5 - (py + oy) * 0.5;
+             if (k > B_FROM[b] + 1 && touches(mx, my, pc, ps, 0.9)) dead = k;
+-            else if (near < 1 && touches(dx, dy, pc, ps, 4.5)) near = Math.max(near, 1 - k / 90);
++            else if (touches(dx, dy, pc, ps, 4.5)) {
++              if (near === 0) near = 1 - k / 90;
++              if (tight === 0 && k < 60 && touches(dx, dy, pc, ps, 2.2)) tight = 1 - k / 60;
++            }
+           }
+         }
+       for (let q = 0; q < beams.length; q++) {
+@@ -1788,7 +2028,8 @@
+       }
+       if (dead < 999) break;
+     }
+-    this.planNear = near;
++    fine = false;
++    this.planNear = near + (P.tight / P.near) * tight;
+     // 站进敌人枪口的风险
+     let risk = 0;
+     // 追着我的追踪弹：它跟着我这条开法拐弯
+@@ -1824,7 +2065,7 @@
+         risk = Math.max(risk, 0.45 * Math.min(1, 60 / Math.max(d, 1)) * (1 - k / 110));
+       }
+     }
+-    const until = Math.min(dead, 42);
++    const until = Math.min(dead, 60);
+     for (let v = 0; v < NV; v++) {
+       const from = V_FROM[v],
+         to = Math.min(V_TO[v], until);
+@@ -1884,7 +2125,36 @@
+     score += this.goalWeight * (0.6 * this.potential(PX[end], PY[end]) + 0.4 * this.potential(PX[mid], PY[mid]));
+     const trap = this.maze!.trap[cellOf(PX[end], PY[end])];
+     if (trap && this.goalWant > 0) score -= P.deadEnd * Math.min(3, trap);
++    // 离敌人近的时候，炮口最好已经朝着他会来的方向
++    if (this.watch) {
++      const i = plan * W + Math.min(12, dead),
++        j = plan * W + Math.min(36, dead);
++      score += this.facing(PX[i], PY[i], PC[i], PS[i]) * 0.6 + this.facing(PX[j], PY[j], PC[j], PS[j]) * 0.4;
++    }
+     return score;
++  }
++  private watch: Foe | null = null;
++  private facing(x: number, y: number, c: number, s: number): number {
++    const f = this.watch!;
++    const d = pathLength(x, y, f.cell, f.x, f.y);
++    if (d > 380) return 0;
++    let dx = f.x - x,
++      dy = f.y - y;
++    const at = cellOf(x, y);
++    if (DIST[f.cell * NN + at] >= 2) {
++      // 隔着弯：朝他过来要经过的那一格
++      let n = NEXT[f.cell * NN + at];
++      const m = NEXT[f.cell * NN + n];
++      const tx = m % COLS,
++        ty = (m / COLS) | 0,
++        ax = at % COLS,
++        ay = (at / COLS) | 0;
++      if (tx === ax || ty === ay) n = m;
++      dx = ((n % COLS) + 0.5) * CELL - x;
++      dy = (((n / COLS) | 0) + 0.5) * CELL - y;
++    }
++    const l = Math.hypot(dx, dy) || 1;
++    return (P.face * (dx * c + dy * s) * (1 - d / 420)) / l;
+   }
+   private potential(x: number, y: number): number {
+     const d = pathLength(x, y, this.goalCell, this.goalX, this.goalY);
+@@ -2037,20 +2307,20 @@
+     return this.worthOfMarks() - harm;
+   }
+ 
+-  private scanShots(o: BotContext, cool: number, infinite: boolean): Shot[] {
++  private scanShots(o: BotContext, cool: number, begun: number): Shot[] {
+     const me = o.self;
+-    const price = this.ammoPrice(o, infinite);
+-    const found: Shot[] = [];
++    const price = this.price;
++    const found: (Shot & { x: number; y: number })[] = [];
++    const reach = me.power === 'homing' ? 900 : me.power === 'laser' || me.power === 'rail' ? 1500 : 430;
++    if (me.power !== 'mine' && !this.foes.some((f) => !f.friend && Math.hypot(f.x - me.x, f.y - me.y) < reach)) return [];
+     const test = (angle: number) => {
+       const turn = Math.abs(wrap(angle - me.angle)) / TURN;
+       const ticks = Math.max(1, Math.ceil(turn - 1e-6), cool);
+       if (ticks > 110) return;
+       const value = this.gainOf(o, me.x, me.y, angle, ticks) - price;
+-      if (value > 0) found.push({ angle: wrap(angle), ticks, value });
++      if (value > 0) found.push({ angle: wrap(angle), ticks, value, s: 0, t: 0, x: me.x, y: me.y });
+     };
+-    const N = 72;
+-    const offset = this.rand() * ((2 * Math.PI) / N);
+-    for (let i = 0; i < N; i++) test(offset + (i * 2 * Math.PI) / N);
++    // 先看直瞄，再撒一圈
+     for (const f of this.foes) {
+       if (f.friend) continue;
+       const d = Math.hypot(f.x - me.x, f.y - me.y);
+@@ -2069,30 +2339,51 @@
+       test(b0 + g);
+       test(b0 - g);
+     }
++    const N = 60;
++    const offset = this.rand() * ((2 * Math.PI) / N);
++    for (let i = 0; i < N; i++) {
++      if ((i & 7) === 7 && performance.now() - begun > P.budget * 0.6) break;
++      test(offset + (((i * 7) % N) * 2 * Math.PI) / N);
++    }
++    // 边开边转：不用停下来瞄
++    if (me.power !== 'mine') {
++      const c0 = Math.cos(me.angle),
++        s0 = Math.sin(me.angle);
++      for (const s of [1, -1])
++        for (const t of [1, -1]) {
++          if (performance.now() - begun > P.budget * 0.6) break;
++          px = me.x;
++          py = me.y;
++          pc = c0;
++          ps = s0;
++          for (let k = 1; k <= 14; k++) {
++            advance(s, t);
++            if (k * TICKS < cool) continue;
++            const x = px,
++              y = py,
++              c = pc,
++              q = ps;
++            const value = this.gainOf(o, x, y, Math.atan2(q, c), k * TICKS) - price;
++            if (value > 0) found.push({ angle: Math.atan2(q, c), ticks: k * TICKS, value: value * 0.92, s, t, x, y });
++            px = x;
++            py = y;
++            pc = c;
++            ps = q;
++          }
++        }
++    }
+     found.sort((a, b) => b.value * Math.pow(P.aimDecay, b.ticks / TICKS) - a.value * Math.pow(P.aimDecay, a.ticks / TICKS));
+     const out: Shot[] = [];
+     for (const s of found) {
+-      if (out.some((q) => Math.abs(wrap(q.angle - s.angle)) < 0.06)) continue;
++      if (out.some((q) => q.t === s.t && Math.abs(wrap(q.angle - s.angle)) < 0.06)) continue;
++      this.ownPath(o, QUICK + out.length, s.x, s.y, s.angle, s.ticks);
+       out.push(s);
+-      if (out.length >= 5) break;
++      if (out.length >= 7) break;
+     }
+     return out;
+   }
+-  private quickShots(o: BotContext, c0: number, s0: number, out: Float64Array, infinite: boolean): void {
+-    const me = o.self;
+-    const price = this.ammoPrice(o, infinite);
+-    for (let a = -1; a <= 1; a++)
+-      for (let b = -1; b <= 1; b++) {
+-        px = me.x;
+-        py = me.y;
+-        pc = c0;
+-        ps = s0;
+-        advance(a, b);
+-        const value = this.gainOf(o, px, py, Math.atan2(ps, pc), TICKS) - price;
+-        out[(a + 1) * 3 + b + 1] = value > 0 ? value : 0;
+-      }
+-  }
+-}
++}
++const CHECKED = new Int32Array(MAXP);
+ const SX = new Float32Array(W),
+   SY = new Float32Array(W);
+ 

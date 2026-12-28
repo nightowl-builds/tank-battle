@@ -1,0 +1,96 @@
+--- 第12版
++++ 第13版
+@@ -254,7 +254,6 @@
+   private desired = 0;
+   private pressure = 0;
+   private aim: Aim = {angle: 0, score: 0, range: 0, until: -1};
+-  private committed=0;
+   private lockX = new Float64Array(256);
+   private lockY = new Float64Array(256);
+   private lockC = new Float64Array(256);
+@@ -403,7 +402,7 @@
+     }
+     this.gx = wx;
+     this.gy = wy;
+-    this.goalWeight = this.targetItem ? 1.72 : 1.13;
++    this.goalWeight = this.targetItem ? 1.55 : 1.1;
+     this.initialD = sqrt(sq(this.gx-me.x)+sq(this.gy-me.y));
+     this.turnWeight=0;
+     this.centerWeight=this.targetItem?.08:.42;
+@@ -417,7 +416,6 @@
+       this.active=direct || enemy.path<=4;
+       this.turnWeight=direct ? .71 : enemy.path<=4 ? .41 : enemy.path<=6 ? .14 : .03;
+       if (this.targetItem && enemy.d>124) this.turnWeight*=.15;
+-      if (me.cooldown>.12 && enemy.d<191 && !strong) this.turnWeight*=.42;
+       if (combat) {
+         const foeTurn=abs(wrap(enemy.a+PI-enemy.t.angle)), myTurn=abs(wrap(me.angle-enemy.a));
+         const duel=this.foes.length===1;
+@@ -740,11 +738,8 @@
+     if (now<best*.88 && now<10.3) return true;
+     if (me.camo && q.d>72 && now<9.5 && me.camo.left>.33) return true;
+     if (q.ready>.19 && q.d>74 && this.assault>0 && now<7.6 && !scatter && me.power!=='rapid') return true;
+-    if (q.d>82 && now<5.2 && abs(wrap(t.angle-q.a-PI))>1.3 && !scatter &&
+-        q.d<107 && !me.power && me.ammo<7) return true;
+     if (now<2.8 && me.ammo<3 && this.t<69 && !me.power) return true;
+     this.desired=adj/.0325;
+-    if (q.d<80 && now>6 && !scatter && !t.magnet) this.committed=q.d;
+     this.fire=true;
+     this.lastShot=this.t;
+     this.nextScan=this.t+.21;
+@@ -757,7 +752,6 @@
+     this.armed = (me.ammo>0 || me.powerShots>0 || t>=70 || !!this.frag)
+       && !me.charging && me.cooldown < .009;
+     this.fire = false;
+-    this.committed=0;
+     this.barrel = me.angle;
+     if (!this.foes.length || me.charging) return;
+     if (this.frag) {
+@@ -781,7 +775,7 @@
+     const scatter=me.power==='scatter';
+     const home=me.power==='homing';
+     const urgent=this.nearest<134;
+-    const need = beam ? 48 : (me.camo?.left||0)>.4 ? 113 :
++    const need = beam ? 48 : (me.camo?.left||0)>.4 ? 82 :
+       (me.ammo<=2 && t<69 && !me.powerShots ? (me.ammo===1?110:88) :
+        me.ammo<=4 && t<59 && !me.powerShots ? 64 : this.t<45 ? 44 : 33);
+     const prev=this.aim;
+@@ -840,7 +834,7 @@
+       const l=this.rate(angle,-.17),r=me.ammo>=3?this.rate(angle,.17):0;
+       rate=min(rate,l,r)<-60 ? -80 : max(rate,l,r)+min(22,(l+r)*.25);
+     }
+-    if (home && rate>=0 && abs(a)<.4 && !me.camo) rate+=72;
++    if (home && rate>=0 && abs(a)<.3 && !me.camo) rate+=33;
+     const fast=rate>120 || urgent && rate>88;
+     const matched=abs(a)<.043 || rate>this.aim.score*(this.nearest<140?.80:.68);
+     if (rate<need || !(matched||fast)) return;
+@@ -1060,11 +1054,6 @@
+         if (this.fire && this.aim.range<70 && D<110) p*=.63;
+       }
+       if (focus && !this.targetItem && (exposed||q.path<=3)) {
+-        if (exposed && !protectedNow && lethal && !survive && this.me.cooldown>q.ready+.11 &&
+-            side<42 && inFront>0) {
+-          p+=max(0,164-D)*.26*(1-side/42);
+-          pose+=max(0,1.3-abs(wrap(atan2(ey,ex)-a)))*20;
+-        }
+         const turn=min(2.7,ownFront);
+         if (!this.fire && !this.pressure) {
+           pose+=turn*(exposed?22:14);
+@@ -1163,7 +1152,6 @@
+           if (h>0) {
+             const z=clamp((x-sx)*u+(y-sy)*v,0,len);
+             const d2=sq(x-sx-z*u)+sq(y-sy-z*v);
+-            if (this.committed && run>this.committed-36) break;
+             if (d2<sq(39) && run+z<104) return false;
+             if (d2<sq(40) && run+z<194 && this.aim.range>55) return false;
+             if (d2<sq(67) && run+z<215 && this.aim.range>125 && this.density>1) return false;
+@@ -1260,8 +1248,8 @@
+     this.desired=0;
+     this.aimGun();
+     const kit=me.kit?.type;
+-    this.use=kit==='camo' ? (!this.fire && (this.nearest<271 || !!this.chase)) :
+-      !!kit && (this.incoming<=5 || this.nearest<91 || this.chase && dist(me,this.chase)<95 || (kit==='magnet' && this.incoming<14) ||
++    this.use=kit==='camo' ? (!this.fire && (this.nearest<318 || !!this.chase)) :
++      !!kit && (this.incoming<=5 || this.nearest<89 || (kit==='magnet' && this.incoming<14) ||
+          this.beams.length>0 && kit==='aegis' || this.earliest<7 && this.density>3);
+     const move=this.search();
+     if (this.fire && me.power==='mine' && move.drive!==1 && !this.frag) this.fire=false;

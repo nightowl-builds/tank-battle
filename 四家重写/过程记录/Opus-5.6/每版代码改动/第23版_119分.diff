@@ -1,0 +1,359 @@
+--- 第22版
++++ 第23版
+@@ -57,6 +57,8 @@
+   chase: 1.5,
+   few: 2,
+   first: 3,
++  sharp: 1,
++  gap: 0.5,
+   extra: 2.4,
+   reserve: 2,
+   sure: 0.45,
+@@ -1271,7 +1273,7 @@
+     this.safeUntil = Math.floor(Math.max(me.aegis ?? 0, me.magnet ?? 0) / SDT);
+     const danger = this.relevantCount + this.homers.length + this.beams.length > 0;
+     // 上一次想完还是每条都会死：这次先花时间找活路，别的往后排
+-    const saved = this.doomed && P.escape > 0 && danger ? this.rescue(0, me.x, me.y, c0, s0, begun + P.first) : 0;
++    const saved = this.doomed && P.escape > 0 && danger ? this.rescue(0, me.x, me.y, c0, s0, begun + P.first, this.doomAt - Math.round(elapsedTicks / TICKS)) : 0;
+     this.loadFoes(o, begun);
+     this.loadThreats(o);
+     this.pickGoal(o, myCell);
+@@ -1371,7 +1373,7 @@
+       let live = 0;
+       for (let p = 0; p < plan; p++) if (DEAD[p] >= K) live++;
+       if (live <= P.few) {
+-        const rows = this.rescue(plan, me.x, me.y, c0, s0, Math.max(begun + this.budget + (DEAD[bestPlan] < K ? P.extra : 0), performance.now() + 0.8));
++        const rows = this.rescue(plan, me.x, me.y, c0, s0, Math.max(begun + this.budget + (DEAD[bestPlan] < K ? P.extra : 0), performance.now() + 0.8), DEAD[bestPlan]);
+         for (let q = 0; q < rows; q++) {
+           consider(plan, -1, 0);
+           plan++;
+@@ -1443,10 +1445,12 @@
+     }
+     this.hasKeep = true;
+     this.doomed = bestDead < K;
++    this.doomAt = bestDead;
+     return this.emit(o, bestPlan, bestShot, bestFireNow, bestDead, cool);
+   }
+   /** 上一次决策挑出来的开法也会死。 */
+   private doomed = false;
++  private doomAt = 0;
+   private flexStamp = 1;
+   /** 第 k 步，正在推演的车会不会被子弹打中（ox、oy 是上一步的位置）。 */
+   private struck(k: number, ox: number, oy: number): boolean {
+@@ -1459,8 +1463,8 @@
+       const dx = BX[i] - px,
+         dy = BY[i] - py;
+       if (dx * dx + dy * dy > 1100) continue;
+-      if (touches(dx, dy, pc, ps, 0.9)) return true;
+-      if (k > B_FROM[b] + 1 && touches((dx + BX[i - 1] - ox) * 0.5, (dy + BY[i - 1] - oy) * 0.5, pc, ps, 0.9)) return true;
++      if (touches(dx, dy, pc, ps, this.gap)) return true;
++      if (k > B_FROM[b] + 1 && touches((dx + BX[i - 1] - ox) * 0.5, (dy + BY[i - 1] - oy) * 0.5, pc, ps, this.gap)) return true;
+     }
+     return false;
+   }
+@@ -1476,6 +1480,8 @@
+     return false;
+   }
+   private mines: BotContext['mines'] = [];
++  /** 推演里离子弹多近就算被打中。 */
++  private gap = 0.9;
+   private myId = 0;
+   private safeUntil = 0;
+   /** 第 plan 条开法走到第 k0 步以后，随便换几种开法，有几成还能活到最后。 */
+@@ -1676,135 +1682,183 @@
+   }
+   private lastStep = 0;
+   /** 找活路：一遍没找到就换个次序、放宽名额再找，直到到点。路线写进第 plan 行起，返回写了几条。 */
+-  private rescue(plan: number, x: number, y: number, c: number, s: number, stop: number): number {
++  private rescue(plan: number, x: number, y: number, c: number, s: number, stop: number, hot: number): number {
+     let rows = 0;
+     for (let go = 0; go < 5 && plan + rows < MAXP - 8; go++) {
+-      rows += this.escape(plan + rows, x, y, c, s, stop, Math.min(56, P.escape + go * 12));
++      rows += this.escape(plan + rows, x, y, c, s, stop, Math.min(56, P.escape + go * 12), hot < 24 && P.sharp > 0 ? Math.min(16, hot + 3) : 0);
+       if (this.reached >= K || performance.now() > stop - 0.4) break;
+     }
+     return rows;
+   }
+   /** 刚才那遍逃生搜索最远活到第几步。 */
+   private reached = 0;
++  private seen = new Set<number>();
++  /** 从第 n 个节点用第 m 种操作走 L 步（从第 step 步起），活着就记成新节点。返回新节点号，-1 = 会死或者重复。 */
++  private branch(n: number, m: number, L: number, step: number, wide: number, hazards: boolean): number {
++    const st = (m % 3) - 1,
++      th = ((m / 3) | 0) - 1;
++    px = XX[n];
++    py = XY[n];
++    pc = XC[n];
++    ps = XS[n];
++    // 追踪弹会跟着拐弯，每个节点各带一颗
++    const chase = this.homers.length ? this.homers[0] : null;
++    const h = this.scout;
++    if (chase) {
++      h.x = XH[n * 4];
++      h.y = XH[n * 4 + 1];
++      h.ux = XH[n * 4 + 2];
++      h.uy = XH[n * 4 + 3];
++      h.age = chase.age + step * SDT;
++      h.life = chase.life - step * SDT;
++      h.speed = chase.speed;
++    }
++    for (let k = 1; k <= L; k++) {
++      const ox = px,
++        oy = py;
++      fine = step + k <= 14;
++      advance(st, th);
++      fine = false;
++      if (this.struck(step + k, ox, oy) || (hazards && this.scorched(step + k))) return -1;
++      if (chase && h.life > 0) {
++        flyHomer(h, px, py);
++        const dx = h.x - px,
++          dy = h.y - py;
++        if (step + k > this.safeUntil && dx * dx + dy * dy < 1100 && touches(dx, dy, pc, ps, 1.2)) return -1;
++      }
++    }
++    if (wide > 0) {
++      const key = ((px / wide) | 0) * 40009 + ((py / wide) | 0) * 131 + Math.round((Math.atan2(ps, pc) + 4) * 3);
++      if (this.seen.has(key)) return -1;
++      this.seen.add(key);
++    }
++    const id = this.nodes++;
++    XX[id] = px;
++    XY[id] = py;
++    XC[id] = pc;
++    XS[id] = ps;
++    XP[id] = n;
++    XM[id] = m;
++    XL[id] = L;
++    XR[id] = n === 0 ? m : XR[n];
++    if (chase) {
++      XH[id * 4] = h.x;
++      XH[id * 4 + 1] = h.y;
++      XH[id * 4 + 2] = h.ux;
++      XH[id * 4 + 3] = h.uy;
++    }
++    return id;
++  }
++  private nodes = 0;
+   /**
+    * 逐层搜索逃生路线：眼前的 0.4 秒每 0.1 秒换一次操作，往后放粗。每层留下几十个分得开的落点。
++   * hot > 0 表示子弹就在眼前：头 hot 步改成把“先这样开几步、再那样开”的两段操作全试一遍。
+    * 把活到最后（或活得最久）的几条写进第 plan 行起，头一个动作各不相同。返回写了几条。
+    */
+-  private escape(plan: number, x: number, y: number, c: number, s: number, stop: number, cap: number): number {
+-    const layers = LAYER.length;
++  private escape(plan: number, x: number, y: number, c: number, s: number, stop: number, cap: number, hot: number): number {
+     const hazards = this.beams.length > 0 || this.mines.length > 0;
+     this.reached = 0;
+-    let live = 1,
+-      total = 1;
++    this.nodes = 1;
+     XX[0] = x;
+     XY[0] = y;
+     XC[0] = c;
+     XS[0] = s;
+     XP[0] = -1;
+-    let from = 0,
+-      deepest = 0,
+-      step = 0,
+-      done = 0;
+-    // 追踪弹会跟着拐弯，每个节点各带一颗
+     const chase = this.homers.length ? this.homers[0] : null;
+     if (chase) (XH[0] = chase.x), (XH[1] = chase.y), (XH[2] = chase.ux), (XH[3] = chase.uy);
+-    for (let layer = 0; layer < layers && live > 0; layer++) {
+-      const L = LAYER[layer];
+-      const begin = total;
+-      const seen = new Set<number>();
+-      const turn = Math.floor(this.rand() * 9);
+-      const wide = layer < 4 ? 4 : 8;
+-      let late = false;
+-      for (let q = 0; q < 9 && !late; q++) {
+-        for (let n = from; n < from + live; n++) {
+-          if (total - begin >= cap || total >= XMAX) break;
+-          if ((n & 7) === 0 && performance.now() > stop) {
++    let front: number[] = [0];
++    let step = 0,
++      layer = 0,
++      late = false;
++    const spin = Math.floor(this.rand() * 9);
++    if (hot > 0) {
++      this.gap = P.gap;
++      this.seen.clear();
++      const next: number[] = [];
++      // 第一段：九种操作各开几步，中途每一步都是可以换操作的岔口
++      const forks: number[][] = [];
++      for (let q = 0; q < 9; q++) {
++        const m = (q * 4 + spin) % 9;
++        let at = 0;
++        const list: number[] = [];
++        for (let k = 0; k < hot; k++) {
++          at = this.branch(at, m, 1, k, 0, hazards);
++          if (at < 0) break;
++          list.push(at);
++        }
++        if (list.length === hot) next.push(list[hot - 1]);
++        forks.push(list);
++      }
++      // 第二段：先试换得早的
++      for (let w = 0; w < SWITCH.length && !late; w++) {
++        const d = SWITCH[w];
++        if (d >= hot) continue;
++        for (const list of forks) {
++          if (list.length < d) continue;
++          if (performance.now() > stop) {
+             late = true;
+             break;
+           }
+-          const m = (q * 4 + n * 2 + turn) % 9;
+-          const st = (m % 3) - 1,
+-            th = ((m / 3) | 0) - 1;
+-          px = XX[n];
+-          py = XY[n];
+-          pc = XC[n];
+-          ps = XS[n];
+-          let ok = true;
+-          const h = this.scout;
+-          if (chase) {
+-            h.x = XH[n * 4];
+-            h.y = XH[n * 4 + 1];
+-            h.ux = XH[n * 4 + 2];
+-            h.uy = XH[n * 4 + 3];
+-            h.age = chase.age + step * SDT;
+-            h.life = chase.life - step * SDT;
+-            h.speed = chase.speed;
++          const from = list[d - 1];
++          for (let m = 0; m < 9; m++) {
++            if (m === XM[from] || this.nodes >= XMAX - 400) continue;
++            const id = this.branch(from, m, hot - d, d, 4, hazards);
++            if (id >= 0) next.push(id);
+           }
+-          for (let k = 1; k <= L; k++) {
+-            const ox = px,
+-              oy = py;
+-            fine = step < 12;
+-            advance(st, th);
+-            if (this.struck(step + k, ox, oy) || (hazards && this.scorched(step + k))) {
+-              ok = false;
+-              break;
+-            }
+-            if (chase && h.life > 0) {
+-              flyHomer(h, px, py);
+-              const dx = h.x - px,
+-                dy = h.y - py;
+-              if (step + k > this.safeUntil && dx * dx + dy * dy < 1100 && touches(dx, dy, pc, ps, 1.2)) {
+-                ok = false;
+-                break;
+-              }
+-            }
++        }
++        if (next.length >= cap * 2) break;
++      }
++      this.gap = 0.9;
++      if (!next.length) return 0;
++      // 名额有限，隔着挑
++      if (next.length > cap) {
++        const some: number[] = [];
++        for (let i = 0; i < cap; i++) some.push(next[Math.floor(((i + this.rand()) * next.length) / cap)]);
++        front = some;
++      } else front = next;
++      step = hot;
++      this.reached = step;
++      while (layer < LAYER.length && LAYER_AT[layer] < step) layer++;
++    }
++    for (; step < K && !late; layer++) {
++      const L = Math.min(K - step, layer < LAYER.length ? LAYER[layer] : 9);
++      this.seen.clear();
++      const turn = Math.floor(this.rand() * 9);
++      const wide = step < 12 ? 4 : 8;
++      const next: number[] = [];
++      for (let q = 0; q < 9 && !late; q++)
++        for (let i = 0; i < front.length; i++) {
++          if (next.length >= cap || this.nodes >= XMAX) break;
++          if ((i & 7) === 0 && performance.now() > stop) {
++            late = true;
++            break;
+           }
+-          fine = false;
+-          if (!ok) continue;
+-          const key = ((px / wide) | 0) * 40009 + ((py / wide) | 0) * 131 + Math.round((Math.atan2(ps, pc) + 4) * 3);
+-          if (seen.has(key)) continue;
+-          seen.add(key);
+-          XX[total] = px;
+-          XY[total] = py;
+-          XC[total] = pc;
+-          XS[total] = ps;
+-          XP[total] = n;
+-          XM[total] = m;
+-          XR[total] = layer === 0 ? m : XR[n];
+-          if (chase) {
+-            XH[total * 4] = h.x;
+-            XH[total * 4 + 1] = h.y;
+-            XH[total * 4 + 2] = h.ux;
+-            XH[total * 4 + 3] = h.uy;
+-          }
+-          deepest = total;
+-          total++;
++          const id = this.branch(front[i], (q * 4 + i * 2 + turn) % 9, L, step, wide, hazards);
++          if (id >= 0) next.push(id);
+         }
+-      }
+-      if (total === begin) break;
+-      from = begin;
+-      live = total - begin;
++      if (!next.length) break;
++      front = next;
+       step += L;
+-      done = layer + 1;
+-      if (late) break;
+-    }
+-    if (!deepest) return 0;
+-    this.reached = step;
++      this.reached = step;
++    }
++    if (!step) return 0;
+     let rows = 0,
+       used = 0;
+-    for (let n = from + live - 1; n >= from && rows < 5; n--) {
++    for (let i = front.length - 1; i >= 0 && rows < 5; i--) {
++      const n = front[i];
+       if (used & (1 << XR[n])) continue;
+       used |= 1 << XR[n];
+       const chain: number[] = [];
+-      for (let q = n; q > 0; q = XP[q]) chain.push(XM[q]);
+-      chain.reverse();
++      for (let q = n; q > 0; q = XP[q]) chain.push(q);
+       const row = (plan + rows) * K;
+       let k = 0;
+-      for (let layer = 0; layer < done; layer++)
+-        for (let i = 0; i < LAYER[layer] && k < K; i++, k++) {
+-          ST[row + k] = (chain[layer] % 3) - 1;
+-          TH[row + k] = ((chain[layer] / 3) | 0) - 1;
++      for (let q = chain.length - 1; q >= 0; q--) {
++        const id = chain[q];
++        for (let j = 0; j < XL[id] && k < K; j++, k++) {
++          ST[row + k] = (XM[id] % 3) - 1;
++          TH[row + k] = ((XM[id] / 3) | 0) - 1;
+         }
++      }
+       for (; k < K; k++) {
+         ST[row + k] = 0;
+         TH[row + k] = 0;
+@@ -3304,7 +3358,10 @@
+ /** 逃生搜索的节点：位置、朝向、从哪来、用的哪种操作。 */
+ /** 逃生搜索每层走几步，加起来是 K。 */
+ const LAYER = [3, 3, 3, 3, 4, 6, 6, 8, 9, 9, 9, 9];
+-const XMAX = 700;
++const LAYER_AT = LAYER.map((_, i) => LAYER.slice(0, i).reduce((a, b) => a + b, 0));
++/** 眼前的子弹：第一段操作开几步以后换第二段。 */
++const SWITCH = [3, 6, 1, 9, 2, 4, 12, 5, 7];
++const XMAX = 1600;
+ const XH = new Float32Array(XMAX * 4);
+ const XX = new Float32Array(XMAX),
+   XY = new Float32Array(XMAX),
+@@ -3312,6 +3369,7 @@
+   XS = new Float32Array(XMAX),
+   XP = new Int16Array(XMAX),
+   XR = new Int8Array(XMAX),
++  XL = new Int8Array(XMAX),
+   XM = new Int8Array(XMAX);
+ const SX = new Float32Array(W),
+   SY = new Float32Array(W);

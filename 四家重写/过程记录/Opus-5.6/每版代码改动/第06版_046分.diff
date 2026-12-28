@@ -1,0 +1,106 @@
+--- 第5版
++++ 第6版
+@@ -36,6 +36,8 @@
+   escape: 16,
+   late: 150,
+   clutter: 0.01,
++  strike: 0.5,
++  strikeDecay: 0.985,
+ };
+ 
+ // ───────────────────────── 常数 ─────────────────────────
+@@ -1132,6 +1134,15 @@
+     this.quickN = 0;
+     this.quickMode = !rivals || cool > TICKS ? 0 : boom ? 2 : armed ? 1 : 0;
+     this.burst = this.quickMode === 2 ? Math.max(0, this.burstValue(o)) : 0;
++    // 能追着打的敌人
++    this.prey = [];
++    this.readyAt = cool / TICKS;
++    const plain = me.powerShots <= 0 || (me.power !== 'mine' && me.power !== 'homing');
++    if (P.strike > 0 && armed && !boom && plain)
++      for (let e = 0; e < this.foes.length; e++) {
++        const f = this.foes[e];
++        if (!f.friend && !f.camo && f.magnet < 0.5 && E_N[e] > 0 && f.path < 420 && Math.hypot(f.x - me.x, f.y - me.y) < 280) this.prey.push(e);
++      }
+     const shots = armed && rivals && !boom ? this.scanShots(o, cool, begun) : [];
+     this.shots = shots;
+ 
+@@ -1446,6 +1457,60 @@
+     }
+     return 999;
+   }
++  private prey: number[] = [];
++  private readyAt = 0;
++  /** 照第 plan 条开，接下来 0.8 秒里炮口能不能扫到敌人：能扫到几成躲法就值多少。 */
++  private strikeOf(plan: number, dead: number): number {
++    let best = 0;
++    const b = plan * W;
++    const last = Math.min(24, dead - 1);
++    for (let k = 3; k <= last; k += 3) {
++      if (k < this.readyAt) continue;
++      const x = PX[b + k],
++        y = PY[b + k],
++        c = PC[b + k],
++        s = PS[b + k];
++      let reach = -1;
++      for (const e of this.prey) {
++        // 外框都不在前方就不用细看
++        const g = e * W + k;
++        const mx = (E_X0[g] + E_X1[g]) * 0.5 - x,
++          my = (E_Y0[g] + E_Y1[g]) * 0.5 - y;
++        const half = (E_X1[g] - E_X0[g] + E_Y1[g] - E_Y0[g]) * 0.5;
++        const along = mx * c + my * s;
++        if (along < -half || along > 190 + half || Math.abs(my * c - mx * s) > half + 12) continue;
++        if (reach < 0) {
++          trace(x, y, c, s, MUZZLE + 160, 0);
++          reach = TS[TN];
++        }
++        if (reach < MUZZLE + 1) break;
++        const n = E_N[e];
++        const f = this.foes[e];
++        let hit = 0;
++        for (let r = 0; r < n; r++) {
++          const row = (e * M + r) * W;
++          let i = row + k;
++          let a = (EX[i] - x) * c + (EY[i] - y) * s;
++          if (a < 8 || a > reach + 40) continue;
++          const ke = k + Math.max(0, Math.round((a - MUZZLE - 14) / (SHELL_SPEED * SDT)));
++          if (ke > K || E_DEAD[e * M + r] <= ke) continue;
++          i = row + ke;
++          const dx = EX[i] - x,
++            dy = EY[i] - y;
++          a = dx * c + dy * s;
++          if (a < 8 || a > reach + 14) continue;
++          const side = dy * c - dx * s;
++          if (side < 15 && side > -15) hit++;
++        }
++        if (!hit) continue;
++        const h0 = f.doomed,
++          h1 = Math.min(1, h0 + hit / n);
++        const gain = (P.hitTop * (Math.pow(h1, P.hitPow) - Math.pow(h0, P.hitPow)) * f.worth - this.price) * Math.pow(P.strikeDecay, k);
++        if (gain > best) best = gain;
++      }
++    }
++    return best;
++  }
+   /** 给第 plan 条开法记账：活命、风险、位置，再看要不要顺手开火。 */
+   private account(plan: number, dead: number, o: BotContext): void {
+     DEAD[plan] = dead;
+@@ -1466,13 +1531,15 @@
+       } else SCORE[plan] = base + gain;
+       return;
+     }
+-    SCORE[plan] = base;
++    // 现在不打，留着等炮口对上再打
++    const later = this.prey.length ? base + P.strike * this.strikeOf(plan, dead) : base;
++    SCORE[plan] = later;
+     if (!this.quickMode) return;
+     const row = this.quickRow(o, ST[plan * K], TH[plan * K]);
+     if (row < 0) return;
+     const back = Math.min(this.ownHit(plan, row, dead), this.pinnedHit(plan, 1));
+     const with_ = (back < dead ? this.judge(plan, back, o) + BONUS[plan] : base) + this.quickV[row];
+-    if (with_ > base) {
++    if (with_ > later) {
+       SCORE[plan] = with_;
+       FIRE[plan] = this.quickV[row];
+       if (back < dead) DEAD[plan] = back;

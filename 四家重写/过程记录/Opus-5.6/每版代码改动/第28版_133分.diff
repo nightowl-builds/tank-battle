@@ -1,0 +1,88 @@
+--- 第27版
++++ 第28版
+@@ -63,6 +63,9 @@
+   beam: 0.5,
+   back: 1,
+   narrow: 2.2,
++  aim: 1,
++  hush: 0.65,
++  press: 1,
+   extra: 2.4,
+   reserve: 2.5,
+   sure: 1,
+@@ -157,9 +160,18 @@
+   [0, 0, 0, 0, 0.02, 0.09, 0.15, 0.28],
+   [0, 0, 0, 0, 0.01, 0.05, 0.1, 0.2],
+ ];
++/** 同样的统计，换成更多录像、所有对手一起算：炮口偏开一大半圈的，比原来以为的慢得多。 */
++const AIM_Q = [
++  [0.1, 0.42, 0.53, 0.57, 0.63, 0.68, 0.71, 0.73],
++  [0.02, 0.12, 0.22, 0.28, 0.35, 0.4, 0.43, 0.48],
++  [0, 0.01, 0.08, 0.14, 0.24, 0.31, 0.35, 0.41],
++  [0, 0, 0, 0.01, 0.05, 0.1, 0.14, 0.2],
++  [0, 0, 0, 0, 0.01, 0.03, 0.05, 0.1],
++  [0, 0, 0, 0, 0, 0.02, 0.04, 0.08],
++];
+ const AIM_COLS = 46;
+ /** 第 a 行（每行 0.1 弧度）第 k 步：到那时已经开过一枪的机会。 */
+-const AIM = Float32Array.from({ length: 33 * AIM_COLS }, (_, i) => {
++const aimTable = (from: number[][]) => Float32Array.from({ length: 33 * AIM_COLS }, (_, i) => {
+   const a = ((i / AIM_COLS) | 0) / 10,
+     t = (i % AIM_COLS) * SDT;
+   let r = 0;
+@@ -167,11 +179,12 @@
+   const u = Math.min(1, Math.max(0, (a - AIM_A[r]) / (AIM_A[r + 1] - AIM_A[r])));
+   const row = (q: number) =>
+     lookup(
+-      AIM_T.map((x, j) => [x, AIM_P[q][j]]),
++      AIM_T.map((x, j) => [x, from[q][j]]),
+       t,
+     );
+   return row(r) * (1 - u) + row(r + 1) * u;
+ });
++const AIM = aimTable(P.aim > 0 ? AIM_Q : AIM_P);
+ /** 余弦 → 上表第几行的开头。 */
+ const AIM_ROW = Int32Array.from({ length: 202 }, (_, i) => Math.min(32, Math.round(Math.acos(Math.min(1, Math.max(-1, i / 100 - 1))) * 10)) * AIM_COLS);
+ 
+@@ -1230,6 +1243,8 @@
+   friend: boolean;
+   worth: number;
+   doomed: number;
++  /** 正有子弹冲着他去：多半顾不上还手。 */
++  busy: boolean;
+ }
+ interface Shot {
+   angle: number;
+@@ -2064,6 +2079,8 @@
+               const met = 0.8 * AIM[AIM_ROW[((1 + (dx * AC[a0 + k] + dy * AS[a0 + k]) / (d + 1e-6)) * 100) | 0] + (k < 5 ? k : 5)];
+               if (met > now) now = met;
+             }
++            // 他在躲子弹，或者我已经先开了一枪：炮口没对准的话，还手的机会要打折
++            if ((f.busy || (shotAt > 0 && k > shotAt)) && dx * f.c + dy * f.s < 0.97 * d) now *= P.hush;
+             theirs = Math.max(0, now - fired) + fired * 0.06;
+             if (theirs > 0.004) theirs *= P.back > 0 ? hitChance(x, y, dx / d, dy / d, d) : HIT_PX[d | 0];
+           }
+@@ -2321,6 +2338,14 @@
+         friend: t.team === me.team,
+         worth: 1,
+         doomed: 0,
++        busy: o.bullets.some((b) => {
++          if (b.owner === t.id && b.bounces === 0) return false;
++          const dx = t.x - b.x,
++            dy = t.y - b.y;
++          if (dx * dx + dy * dy > 8600) return false;
++          const l = Math.hypot(b.vx, b.vy) || 1;
++          return (dx * b.vx + dy * b.vy) / l > 0 && Math.abs(dx * b.vy - dy * b.vx) / l < 22 && clearLine(b.x, b.y, t.x, t.y);
++        }),
+       });
+     }
+     const rivals = this.foes.filter((f) => !f.friend).length;
+@@ -2647,7 +2672,7 @@
+       // 他的炮口没朝着我、我又打得了：趁机贴上去
+       if (P.chase > 0 && target.path < 300 && !target.shield && target.aegis <= 0 && target.magnet <= 0 && !target.camo && me.cooldown < 0.3 && (me.ammo >= 2 || me.powerShots > 0)) {
+         const off = Math.abs(wrap(this.lookAt(target.x, target.y, me.x, me.y) - target.a));
+-        if (off > 1.1) (this.goalWant = 45), (this.goalWeight = P.goal * P.chase);
++        if (off > 1.1 || (P.press > 0 && target.busy && off > 0.3)) (this.goalWant = 45), (this.goalWeight = P.goal * P.chase);
+       }
+       const left = ROUND - time;
+       if (left < P.rush) {

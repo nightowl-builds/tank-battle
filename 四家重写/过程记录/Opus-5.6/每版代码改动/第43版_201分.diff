@@ -1,0 +1,172 @@
+--- 第42版
++++ 第43版
+@@ -13,43 +13,40 @@
+ 
+ /** 可调的数。 */
+ const P = {
+-  budget: 4.5,
++  budget: 4.8,
+   death: 2.1,
+   deathDecay: 0.985,
+   near: 0.14,
+   risk: 3,
+-  goal: 0.1,
+-  engage: 140,
++  goal: 0.11,
++  engage: 130,
+   lowAmmo: 300,
+   pickup: 0.085,
+   trapTop: 0.05,
+   quick: 1.2,
+-  hail: 0.05,
+-  room: 3.3,
+-  axis: 0,
+-  sight: 0,
++  room: 3,
+   squeeze: 0.2,
+   trapPow: 8,
+   spray: 0.07,
+   ammoCost: 0.5,
+-  keep: 0.012,
++  keep: 0.02,
+   aimDecay: 0.985,
+   plans: 80,
+   face: 0.085,
+   tight: 0.17,
+   flex: 0.21,
+   escape: 40,
+-  late: 150,
++  late: 135,
+   clutter: 0.001,
+   duel: 0.8,
+   duelLife: 1.25,
+-  charge: 0.25,
++  charge: 0.28,
+   corner: 0.12,
+   look: 9,
+   mate: 0.45,
+   tau: 40,
+   stance: 0.9,
+-  swarm: 0.007,
++  swarm: 0.008,
+   slow: 2,
+   race: 1,
+   swing: 0.06,
+@@ -64,7 +61,7 @@
+   hush: 0.85,
+   ram: 1.4,
+   prize: 0.6,
+-  cross: 0.5,
++  cross: 0.35,
+   probe: 10,
+   wide: 18,
+   extra: 2.4,
+@@ -1070,12 +1067,6 @@
+ /** 同样的距离，比平均好打几倍。 */
+ function softness(x: number, y: number, ux: number, uy: number, d: number): number {
+   return clamp(1 + P.back * (hitChance(x, y, ux, uy, d) / HIT_PX[Math.min(160, d | 0)] - 1), 0.4, 2.6);
+-}
+-
+-/** 车头车尾顺着能开出多远：横在过道里的，比顺着站的容易死将近一倍。 */
+-function stuckness(x: number, y: number, c: number, s: number): number {
+-  const run = openRun(x, y, c, s, 96) + openRun(x, y, -c, -s, 96);
+-  return 1 + P.axis * (0.3 - 0.58 * clamp((run - 112) / 58, 0, 1));
+ }
+ 
+ // ───────────────────────── 推演用的大数组 ─────────────────────────
+@@ -1405,10 +1396,6 @@
+     this.loadFoes(o, begun);
+     this.loadThreats(o);
+     this.pickGoal(o, myCell);
+-    for (let e = 0; e < this.foes.length; e++) {
+-      const f = this.foes[e];
+-      this.pinch[e] = Math.min(4, this.maze!.tight[f.cell] * stuckness(f.x, f.y, f.c, f.s));
+-    }
+ 
+     const cool = Math.max(0, Math.ceil(me.cooldown * 120 - 1e-6));
+     const armed = me.powerShots > 0 || me.ammo > 0;
+@@ -1417,14 +1404,6 @@
+     const boom = this.myFrag >= 0 && rivals;
+     this.pinSteps = me.powerShots > 0 && me.power === 'laser' ? Math.ceil(WEAPONS.laser.windup / SDT) + 1 : me.powerShots > 0 && me.power === 'rail' ? Math.ceil(WEAPONS.rail.windup / SDT) + 1 : 0;
+     this.price = this.ammoPrice(o, infinite) + P.clutter;
+-    this.hail = 0;
+-    if (P.hail > 0 && (infinite || me.ammo >= 3)) {
+-      let near = 1e9,
+-        mine = 0;
+-      for (const f of this.foes) if (!f.friend) near = Math.min(near, Math.hypot(f.x - me.x, f.y - me.y));
+-      for (const b of o.bullets) if (b.owner === me.id && Math.hypot(b.x - me.x, b.y - me.y) < 150) mine++;
+-      this.hail = P.hail * clamp((210 - near) / 100, 0, 1) * Math.max(0, 1 - mine / 5);
+-    }
+     this.quickN = 0;
+     this.mateLeft = P.probe;
+     this.quickMode = !rivals || cool > TICKS ? 0 : boom ? 2 : armed ? 1 : 0;
+@@ -2689,7 +2668,7 @@
+       // 快到时间了还没分出胜负，等着没有分：靠近点打
+       this.goalWant = me.ammo <= 2 && time < 70 ? P.lowAmmo : time > 85 ? P.late : P.engage;
+       this.goalWeight = P.goal;
+-        // 他打空了，我还有子弹：追上去
++      // 他打空了，我还有子弹：追上去
+       if (time < 70 && target.ammo <= 0 && target.shots <= 0 && me.ammo >= 2 && target.path < 500) this.goalWant = Math.min(this.goalWant, 70);
+       // 他的炮口没朝着我、我又打得了：趁机贴上去
+       if (P.chase > 0 && target.path < 300 && !target.shield && target.aegis <= 0 && target.magnet <= 0 && !target.camo && me.cooldown < 0.3 && (me.ammo >= 2 || me.powerShots > 0)) {
+@@ -3097,8 +3076,6 @@
+     }
+     return score;
+   }
+-  /** 每个敌人站的地方有多窄。 */
+-  private pinch = new Float32Array(MAXE);
+   /** 地形：离敌人近的时候，自己站得窄就亏；他站得窄，靠过去就赚。 */
+   private terrain(plan: number, dead: number): number {
+     const tight = this.maze!.tight;
+@@ -3107,21 +3084,18 @@
+       const at = plan * W + Math.min(TERRAIN_AT[i], dead);
+       const x = PX[at],
+         y = PY[at];
+-      let mine = -1,
+-        sum = 0;
+-      for (let e = 0; e < this.foes.length; e++) {
+-        const f = this.foes[e];
++      const mine = tight[cellOf(x, y)];
++      let sum = 0;
++      for (const f of this.foes) {
+         if (f.friend) continue;
+         const dx = f.x - x,
+           dy = f.y - y;
+         const d2 = dx * dx + dy * dy;
+         if (d2 >= 420 * 420) continue;
+-        if (mine < 0) mine = tight[cellOf(x, y)] * stuckness(x, y, PC[at], PS[at]);
+-        // 看得见对方的时候，站得好不好差别最大；隔着墙要小得多
+-        const p = PERIL[Math.sqrt(d2) | 0] * (P.sight > 0 ? (clearLine(x, y, f.x, f.y) ? 1.9 : 0.65) : 1);
++        const p = PERIL[Math.sqrt(d2) | 0];
+         const loss = Math.min(0.6, p * mine) - p;
+         sum -= P.room * loss * this.life * (f.ammo > 0 || f.shots > 0 ? 1 : 0.4);
+-        if (f.aegis <= 0 && f.magnet <= 0 && !f.shield) sum += P.squeeze * this.gun * p * (this.pinch[e] - 1) * f.worth;
++        if (f.aegis <= 0 && f.magnet <= 0 && !f.shield) sum += P.squeeze * this.gun * p * (Math.min(4, tight[f.cell]) - 1) * f.worth;
+       }
+       total += TERRAIN_W[i] * sum;
+     }
+@@ -3270,8 +3244,7 @@
+     for (let e = 0; e < this.foes.length; e++) this.sweepFoe(e, SX, SY, 0, from, last, true);
+   }
+   private worthOfMarks(): number {
+-    let total = 0,
+-      cover = 0;
++    let total = 0;
+     for (let e = 0; e < this.foes.length; e++) {
+       const n = E_N[e];
+       const f = this.foes[e];
+@@ -3297,13 +3270,9 @@
+       if (f.friend) gain = rush / n + 0.25 * h;
+       if (f.magnet > 0.3) gain = -0.05;
+       total += gain * f.worth;
+-      if (!f.friend && this.hail > 0 && f.path < 230) cover = Math.max(cover, h);
+-    }
+-    if (cover > 0.05) total += this.hail * Math.min(1, cover / 0.3);
++    }
+     return total;
+   }
+-  /** 近处对打时压制射击的加分：身边自己的子弹还不多，就多开几枪逼他躲。 */
+-  private hail = 0;
+   /** 这一枪最早碰上敌人 e 的那一下，他身后有没有退路。 */
+   private cornered(e: number): number {
+     let at = -1,

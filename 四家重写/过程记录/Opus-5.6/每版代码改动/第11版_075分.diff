@@ -1,0 +1,34 @@
+--- 第10版
++++ 第11版
+@@ -598,18 +598,19 @@
+   const gx = i * CELL,
+     gy = j * CELL;
+   WN = 0;
+-  const put = (x1: number, y1: number, x2: number, y2: number) => {
+-    WA[WN * 4] = x1;
+-    WA[WN * 4 + 1] = y1;
+-    WA[WN * 4 + 2] = x2;
+-    WA[WN * 4 + 3] = y2;
+-    WN++;
+-  };
+-  if (j === ROWS && e & 8) put(gx - CELL, gy, gx, gy);
+-  if (e & 1) put(gx, gy - CELL, gx, gy);
+-  if (j !== ROWS && e & 8) put(gx - CELL, gy, gx, gy);
+-  if (e & 2) put(gx, gy, gx + CELL, gy);
+-  if (e & 4) put(gx, gy, gx, gy + CELL);
++  if (j === ROWS && e & 8) putWall(gx - CELL, gy, gx, gy);
++  if (e & 1) putWall(gx, gy - CELL, gx, gy);
++  if (j !== ROWS && e & 8) putWall(gx - CELL, gy, gx, gy);
++  if (e & 2) putWall(gx, gy, gx + CELL, gy);
++  if (e & 4) putWall(gx, gy, gx, gy + CELL);
++}
++function putWall(x1: number, y1: number, x2: number, y2: number): void {
++  const at = WN * 4;
++  WA[at] = x1;
++  WA[at + 1] = y1;
++  WA[at + 2] = x2;
++  WA[at + 3] = y2;
++  WN++;
+ }
+ /** 从 (x,y) 朝 (c,s) 的姿势被墙顶出来，退到 limit 以内的空地。成功就改掉当前的车。 */
+ function separate(x: number, y: number, c: number, s: number, limit: number): boolean {

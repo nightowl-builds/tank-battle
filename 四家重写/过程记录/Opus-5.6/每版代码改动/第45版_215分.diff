@@ -1,0 +1,118 @@
+--- 第44版
++++ 第45版
+@@ -14,22 +14,23 @@
+ /** 可调的数。 */
+ const P = {
+   budget: 4.8,
+-  death: 2.1,
++  death: 2.3,
+   deathDecay: 0.985,
+-  near: 0.13,
+-  risk: 3,
++  near: 0.145,
++  risk: 3.3,
+   goal: 0.11,
+-  engage: 122,
++  engage: 135,
+   lowAmmo: 300,
+-  pickup: 0.085,
++  pickup: 0.072,
+   trapTop: 0.055,
+   quick: 1.2,
+-  room: 3,
+-  squeeze: 0.3,
++  room: 3.4,
++  squeeze: 0.2,
+   trapPow: 8,
+   spray: 0.075,
+   ammoCost: 0.5,
+-  keep: 0.018,
++  hold: 0.03,
++  keep: 0.011,
+   aimDecay: 0.985,
+   plans: 80,
+   face: 0.085,
+@@ -40,20 +41,20 @@
+   clutter: 0.001,
+   duel: 0.8,
+   duelLife: 1.25,
+-  charge: 0.28,
++  charge: 0.3,
+   corner: 0.12,
+   look: 9,
+   mate: 0.5,
+   tau: 40,
+-  stance: 0.9,
+-  swarm: 0.008,
+-  slow: 2.2,
++  stance: 1,
++  swarm: 0.007,
++  slow: 2.6,
+   race: 1,
+   swing: 0.06,
+-  chase: 3.2,
++  chase: 3,
+   few: 2,
+   first: 3,
+-  taper: 0.64,
++  taper: 0.7,
+   exact: 12,
+   beam: 0.8,
+   back: 1,
+@@ -1415,6 +1416,12 @@
+     const boom = this.myFrag >= 0 && rivals;
+     this.pinSteps = me.powerShots > 0 && me.power === 'laser' ? Math.ceil(WEAPONS.laser.windup / SDT) + 1 : me.powerShots > 0 && me.power === 'rail' ? Math.ceil(WEAPONS.rail.windup / SDT) + 1 : 0;
+     this.price = this.ammoPrice(o, infinite) + P.clutter;
++    if (P.hold > 0 && me.powerShots <= 0 && me.power !== 'rapid') {
++      // 敌人就在近处：炮膛里这一发要留给好机会，不拿去乱开
++      let near = 1e9;
++      for (const f of this.foes) if (!f.friend) near = Math.min(near, f.path);
++      this.price += P.hold * clamp((250 - near) / 110, 0, 1);
++    }
+     this.quickN = 0;
+     this.mateLeft = P.probe;
+     this.quickMode = !rivals || cool > TICKS ? 0 : boom ? 2 : armed ? 1 : 0;
+@@ -2263,8 +2270,11 @@
+     const special = me.powerShots > 0 ? me.power : null;
+     // 扣扳机前一瞬间捡到激光，打出去的就是激光
+     if (special === 'laser' || o.powerups.some((p) => p.type === 'laser' && Math.hypot(p.x - x, p.y - y) < 32)) {
+-      const path = laserPath(x, y, c, s);
+-      if (!path || beamTouches(path, 5, 1, x, y, c, s)) return false;
++      // 每一炮都有一点随机偏角，弹六次以后差很远：偏角范围里都不许扫到自己
++      for (const off of [0, 0.004, -0.004, 0.008, -0.008, 0.012, -0.012]) {
++        const path = laserPath(x, y, c * Math.cos(off) - s * Math.sin(off), s * Math.cos(off) + c * Math.sin(off));
++        if (!path || beamTouches(path, 4, 1, x, y, c, s)) return false;
++      }
+     }
+     if (special) return true;
+     const a = Math.atan2(s, c);
+@@ -3366,14 +3376,21 @@
+     const c = Math.cos(angle),
+       s = Math.sin(angle);
+     const radius = rail ? WEAPONS.rail.radius : 2.7;
+-    const path: { x: number; y: number }[] = [];
+-    if (rail) {
+-      path.push({ x: x + c * MUZZLE, y: y + s * MUZZLE }, { x: x + c * 1500, y: y + s * 1500 });
+-    } else {
+-      const line = laserPath(x, y, c, s);
+-      if (!line || beamTouches(line, 5, 1, x, y, c, s)) return -1;
+-      path.push(...line);
+-    }
++    if (!rail) {
++      // 激光会偏一点点：偏左、正中、偏右各算一遍取平均，有一种会扫到自己就不开
++      let sum = 0;
++      for (const off of [0, 0.008, -0.008]) {
++        const line = laserPath(x, y, c * Math.cos(off) - s * Math.sin(off), s * Math.cos(off) + c * Math.sin(off));
++        if (!line || beamTouches(line, 4, 1, x, y, c, s)) return -1;
++        sum += this.beamWorth(line, radius, k);
++        if (off === 0 && sum <= 0) return 0;
++      }
++      return sum / 3;
++    }
++    return this.beamWorth([{ x: x + c * MUZZLE, y: y + s * MUZZLE }, { x: x + c * 1500, y: y + s * 1500 }], radius, k);
++  }
++  /** 光束在第 k 步扫过去，压住多少种躲法。 */
++  private beamWorth(path: { x: number; y: number }[], radius: number, k: number): number {
+     let total = 0;
+     for (let e = 0; e < this.foes.length; e++) {
+       const f = this.foes[e];

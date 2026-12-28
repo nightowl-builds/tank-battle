@@ -1,0 +1,134 @@
+--- 第15版
++++ 第16版
+@@ -32,6 +32,18 @@
+   queue = new Int16Array(200);
+   nx = 0;
+   ny = 0;
++
++  part=0;
++  contactX=0;
++  contactY=0;
++  px=0;
++  py=0;
++  rotation=0;
++  private x0=[-14,-14,-10,1.3];
++  private x1=[13,13,10,23.7];
++  private y0=[-12,9,-6,-1.7];
++  private y1=[-9,12,6,1.7];
++  private radius=[5,5,6,4.3];
+ 
+   constructor(map: ReadonlyGameMap) {
+     for (let i = 0; i < 200; i++) {
+@@ -169,6 +181,90 @@
+     this.nx = nx;
+     this.ny = ny;
+     return depth;
++  }
++
++  // 精查时区分左右履带、车体和炮管。接触点要落在墙的表面，
++  // 否则倒车时单侧履带卡住，绕错支点就会把车头送到弹道上。
++  private contact(x:number,y:number,c:number,s:number) {
++    const list=this.near[cell(x,y)];
++    if (!list) {this.part=4;return 30;}
++    let best=0, mask=0;
++    for (let h=0;h<list.length;h++) {
++      const wall=list[h];
++      if (x+29<wall.x1 || y+29<wall.y1 || x-29>wall.x2 || y-29>wall.y2) continue;
++      const vert=wall.x1===wall.x2;
++      const dx=wall.x1-x,dy=wall.y1-y;
++      const bar=vert?dx:dy, side=bar>0?1:-1, t=vert?dy:dx;
++      const u=vert?c:s, v=vert?-s:c, w=vert?s:c, z=vert?c:-s;
++      const a=u*side, b=v*side;
++      for(let j=0;j<4;j++) {
++        const r=this.radius[j], X=a>0?this.x1[j]:this.x0[j], Y=b>0?this.y1[j]:this.y0[j];
++        const pen=X*a+Y*b+r-abs(bar);
++        if(pen<1e-8)continue;
++        const along=X*w+Y*z;
++        let depth,nx,ny,pos;
++        if(along>=t && along<=t+64){
++          depth=pen; nx=vert?-side:0; ny=vert?0:-side; pos=along;
++        } else {
++          pos=along<t?t:t+64;
++          const lx=bar*u+pos*w,ly=bar*v+pos*z;
++          const ax=clamp(lx,this.x0[j],this.x1[j])-lx;
++          const ay=clamp(ly,this.y0[j],this.y1[j])-ly;
++          const ds=ax*ax+ay*ay;
++          if(ds>=r*r-1e-8) continue;
++          if(ds<1e-10) {this.part=4;this.nx=0;this.ny=0;return r;}
++          const d=sqrt(ds);
++          depth=r-d; nx=(c*ax-s*ay)/d;ny=(s*ax+c*ay)/d;
++        }
++        mask|=1<<j;
++        if(depth>best) {
++          this.nx=nx;this.ny=ny;best=depth;
++          this.contactX=x+(vert?bar:pos)+nx*3;
++          this.contactY=y+(vert?pos:bar)+ny*3;
++        }
++      }
++    }
++    this.part=mask;
++    return best;
++  }
++
++  // 地图远离车身时用一步圆弧，只有预计会碰墙的分支才逐帧解析接触。
++  refine(x:number,y:number,angle:number,turn:number,travel:number) {
++    let c=cos(angle),s=sin(angle);
++    const delta=turn*.25, ds=travel*.125;
++    for(let i=0;i<4;i++) {
++      if(delta) {
++        const aa=angle+delta, cc=cos(aa), ss=sin(aa);
++        let tx=x,ty=y;
++        for(let l=0;l<=3;l++){
++          const depth=this.contact(tx,ty,cc,ss);
++          if(!depth) {x=tx;y=ty;angle=aa;c=cc;s=ss;break;}
++          tx+=this.nx*(depth+.001);ty+=this.ny*(depth+.001);
++          if(sq(tx-x)+sq(ty-y)>sq(52*abs(delta)+.01))break;
++        }
++      }
++      if(!ds)continue;
++      for(let l=0;l<2;l++) {
++        const X=x+ds*c,Y=y+ds*s;
++        if(!this.contact(X,Y,c,s)){x=X;y=Y;continue;}
++        if(this.part===1 || this.part===2) {
++          const pivot=(this.part===1?-ds:ds)/21;
++          const ox=x-this.contactX,oy=y-this.contactY;
++          const cc=cos(pivot),ss=sin(pivot);
++          const A=angle+pivot,C=cos(A),S=sin(A);
++          let tx=x+ox*(cc-1)-oy*ss,ty=y+oy*(cc-1)+ox*ss;
++          let depth=this.contact(tx,ty,C,S);
++          if(depth>0 && depth<.225) {
++            tx+=this.nx*(depth+.001);ty+=this.ny*(depth+.001);
++            depth=this.contact(tx,ty,C,S);
++          }
++          if(!depth) {x=tx;y=ty;angle=A;c=C;s=S;continue;}
++        }
++        if(!this.contact(X,y,c,s))x=X;
++        if(!this.contact(x,Y,c,s))y=Y;
++      }
++    }
++    this.px=x;this.py=y;this.rotation=angle;
+   }
+ }
+ 
+@@ -957,13 +1053,18 @@
+         ? .75*delta+.0325*this.desired : delta;
+       const u=cos(a+d*.625),v=sin(a+d*.625);
+       a+=d;
+-      const c=cos(a),s=sin(a);
++      let c=cos(a),s=sin(a);
+       let tx=x+(hold?0:u*step),ty=y+(hold?0:v*step);
+       if (tx%64<29 || tx%64>35 || ty%64<29 || ty%64>35) {
+         const pen=m.overlap(tx,ty,c,s);
+         if (pen>0) {
+-          tx+=m.nx*(pen+.002);
+-          ty+=m.ny*(pen+.002);
++          if(k<=5 && !hold) {
++            m.refine(x,y,a-d,d,step);
++            tx=m.px;ty=m.py;a=m.rotation;c=cos(a);s=sin(a);
++          } else {
++            tx+=m.nx*(pen+.002);
++            ty+=m.ny*(pen+.002);
++          }
+           if (pen>.12) {
+             cost+=decay*(1.9+pen*3.1);
+           }

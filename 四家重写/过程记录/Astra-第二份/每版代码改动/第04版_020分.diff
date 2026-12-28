@@ -1,0 +1,130 @@
+--- 第3版
++++ 第4版
+@@ -240,6 +240,11 @@
+   private aim: Aim = {angle: 0, score: 0, range: 0, until: -1};
+   private lastShot = -2;
+   private tight = 0;
++  private face = 0;
++  private turnWeight = 0;
++  private centerWeight = 0;
++  private access = new Float32Array(200);
++  private active = false;
+   private readonly obstacles: Tank[]=[];
+   private exposure=0;
+   private lastDrive = 0;
+@@ -311,10 +316,10 @@
+     const outnumbered = max(0, group - 1);
+     const bad = enemy && (guard(enemy.t) > .5 || kitGuard(enemy.t) || enemy.t.shield);
+     this.focus = enemy ? enemy.t.id : -1;
+-    this.spacing = (power ? 39 : strong ? 95 : late ? 139 : 217)
+-      + (bad ? 96 : 0) + outnumbered * 33 + (me.ammo <= 1 && this.t < 69 ? 44 : 0);
++    this.spacing = (power ? 52 : strong ? 92 : late ? 109 : 151)
++      + (bad ? 85 : 0) + outnumbered * 38 + (me.ammo <= 1 && this.t < 69 ? 44 : 0);
+     if (enemy && !bad && !enemy.t.camo && enemy.d < 205 &&
+-        (enemy.ready > .34 || abs(wrap(enemy.t.angle - enemy.a - PI)) > 1.86)) this.spacing *= .78;
++        (enemy.ready > .34 || abs(wrap(enemy.t.angle - enemy.a - PI)) > 1.86)) this.spacing *= .67;
+     let dest: Point = enemy?.t || me;
+     let itemScore = 0;
+     this.targetItem = false;
+@@ -381,7 +386,21 @@
+       if (!enemy.los) this.goalWeight=clamp(.24+(enemy.path-3)*.22,.14,1);
+       else this.goalWeight=clamp(this.goalWeight,-.36,.45);
+     }
++    this.turnWeight=0;
++    this.centerWeight=this.targetItem?.18:.74;
++    this.active=false;
+     if (!enemy) this.goalWeight = 0;
++    else {
++      this.face=enemy.a;
++      const direct=enemy.los && enemy.d<340;
++      this.active=direct || enemy.path<=4;
++      this.turnWeight=direct ? 1 : enemy.path<=4 ? .72 : enemy.path<=6 ? .39 : .12;
++      if (this.targetItem && enemy.d>160) this.turnWeight*=.33;
++      if (combat && !power && !strong && !late) {
++        if (enemy.los) this.goalWeight=clamp((enemy.d-this.spacing)/70,-.09,.7);
++        else this.goalWeight=clamp(.24+(enemy.path-3)*.21,.17,1);
++      }
++    }
+     if (sq(this.homeX - me.x) + sq(this.homeY - me.y) > 33 * 33) {
+       this.homeTime = this.t;
+       this.homeX = me.x;
+@@ -591,7 +610,10 @@
+       const evaluate=(a:number)=>{
+         const delta=abs(wrap(a-me.angle));
+         const r=this.rate(a,scatter&&me.ammo===1?-.17:0);
+-        const gain=r/(1+.53*max(0,delta-me.cooldown*3.6))-
++        const drift=abs(wrap(a-this.face));
++        const precision=drift<.18 && this.exposure>0;
++        const gain=(r+(precision?16:0))/(1+.38*max(0,delta-me.cooldown*3.6))-
++          (beam||home?0:this.turnWeight*min(1.8,drift)*18)-
+           (urgent?11:6)*delta+(abs(wrap(a-prev.angle))<.035?3:0);
+         if (gain>best) {best=gain; aim=a; score=r; range=this.range;}
+       };
+@@ -622,7 +644,8 @@
+       this.nextScan=t+(urgent?.03:this.nearest>380?.16:.083);
+     }
+     const a=wrap(this.aim.angle-me.angle);
+-    if (this.aim.score>need*.82) {
++    const backwards=this.active && !beam && !home && abs(wrap(this.aim.angle-this.face))>1.3;
++    if (this.aim.score>need*.8 && !backwards) {
+       this.barrel=this.aim.angle;
+       this.pressure=clamp(this.aim.score/55,.45,2) * (beam ? 2 : 1);
+       if (this.targetItem && !urgent) this.pressure*=.54;
+@@ -641,6 +664,8 @@
+     const fast=rate>120 || urgent && rate>88;
+     const matched=abs(a)<.043 || rate>this.aim.score*(this.nearest<140?.80:.68);
+     if (rate<need || !(matched||fast)) return;
++    if (this.active && !beam && !home && abs(wrap(angle-this.face))>1.38 && rate<108) return;
++    if (!beam && !home && rate<82 && this.aim.range>340 && me.ammo<6 && t<55) return;
+     if (!beam && !home && rate<108) {
+       const minRate=min(this.rate(angle,0,-.008),this.rate(angle,0,.008));
+       if (minRate<-8 || rate+.56*minRate<need*1.14) return;
+@@ -741,6 +766,18 @@
+     // Keep an escape direction and discourage staying against two walls.
+     const corners=m.links[cell(x,y)]?.length??0;
+     if (corners<2 && !this.targetItem) pose+=14;
++    const edge=min(x,1280-x,y,640-y);
++    const zone= .66*max(0,122-edge)+.14*max(0,245-edge)
++      +.10*(abs(x-640)+abs(y-320)) - this.access[cell(x,y)];
++    const area=this.centerWeight*zone;
++    pose+=area;
++    cost+=decay*.21*area;
++    const face=abs(wrap(a-this.face));
++    if (this.turnWeight>0) {
++      const wrong=max(0,face-.29)*this.turnWeight;
++      pose+=wrong*18;
++      cost+=wrong*(this.pressure>0?13:24)*decay;
++    }
+     if (first) {
+       if (drive!==this.lastDrive) cost+=1.3;
+       if (steer*this.lastSteer<0) cost+=1.1;
+@@ -775,12 +812,12 @@
+       } else {
+         const facing=clamp(.65+inFront/max(5,D)*.6,.15,1);
+         const factor=(survive?.31:1)*(lethal?1:.54)*(exposed?1:.42);
+-        const close=max(0,(them?220:161)-D);
+-        p+=close*(.17+.28*facing)*factor;
++        const close=max(0,(them?218:140)-D);
++        p+=close*(.11+.18*facing)*factor;
+         if (inFront>5) {
+           const gun=max(0,1-side/(50+D*.19));
+-          p+=factor*gun*max(0,(248-D)*.24);
+-          if (D<110 && side<38) p+=sq(110-D)*.045*factor;
++          p+=factor*gun*max(0,(194-D)*.19);
++          if (D<105 && side<38) p+=sq(105-D)*.032*factor;
+         }
+         if (D<100 && them) p+=(150-D)*1.25;
+         if (D<146 && ownFront>1.3) p+=(146-D)*.26*facing;
+@@ -923,6 +960,12 @@
+     this.obs=o; this.me=me; this.t=o.match.elapsed;
+     if (!this.m) {
+       this.m=new Maze(o.map);
++      for (let i=0;i<200;i++) {
++        const adj=this.m.links[i];
++        let space=2*adj.length;
++        for (const j of adj) space+=this.m.links[j].length-1;
++        this.access[i]=space*1.65;
++      }
+       return {segments:[{ticks:5}]};
+     }
+     this.targets();

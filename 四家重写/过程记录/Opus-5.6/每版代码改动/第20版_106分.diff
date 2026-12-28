@@ -1,0 +1,201 @@
+--- 第19版
++++ 第20版
+@@ -34,7 +34,7 @@
+   tight: 0.17,
+   push: 0,
+   flex: 0.2,
+-  escape: 16,
++  escape: 40,
+   late: 110,
+   clutter: 0.002,
+   duel: 1.2,
+@@ -55,6 +55,7 @@
+   bluff: 0.7,
+   final: 1,
+   chase: 1.5,
++  few: 2,
+   reserve: 2,
+   sure: 0.45,
+   ally: 0.65,
+@@ -1358,11 +1359,16 @@
+         plan++;
+       }
+     }
+-    // 目前每条都会死：系统地搜一遍逃生路线
+-    if (DEAD[bestPlan] < K && P.escape > 0 && this.relevantCount + this.homers.length > 0) {
+-      if (this.escape(plan, me.x, me.y, c0, s0)) {
+-        consider(plan, -1, 0);
+-        plan++;
++    // 目前每条都会死（或者活路没剩几条）：系统地搜一遍逃生路线
++    if (P.escape > 0 && this.relevantCount + this.homers.length > 0) {
++      let live = 0;
++      for (let p = 0; p < plan; p++) if (DEAD[p] >= K) live++;
++      if (live <= P.few) {
++        const rows = this.escape(plan, me.x, me.y, c0, s0, Math.max(begun + this.budget + (DEAD[bestPlan] < K ? 1.6 : 0), performance.now() + 0.8));
++        for (let q = 0; q < rows; q++) {
++          consider(plan, -1, 0);
++          plan++;
++        }
+       }
+     }
+     // 随机开法；都会死就多试一些
+@@ -1647,11 +1653,13 @@
+     return bonus;
+   }
+   private lastStep = 0;
+-  /** 逐层搜索逃生路线（每层 6 步），把活得最久的那条写进第 plan 行。 */
+-  private escape(plan: number, x: number, y: number, c: number, s: number): boolean {
+-    const L = 6,
+-      layers = K / L,
+-      cap = Math.min(P.escape, 40);
++  /**
++   * 逐层搜索逃生路线：眼前的 0.4 秒每 0.1 秒换一次操作，往后放粗。每层留下几十个分得开的落点。
++   * 把活到最后（或活得最久）的几条写进第 plan 行起，头一个动作各不相同。返回写了几条。
++   */
++  private escape(plan: number, x: number, y: number, c: number, s: number, stop: number): number {
++    const layers = LAYER.length,
++      cap = P.escape;
+     let live = 1,
+       total = 1;
+     XX[0] = x;
+@@ -1660,17 +1668,26 @@
+     XS[0] = s;
+     XP[0] = -1;
+     let from = 0,
+-      deepest = 0;
++      deepest = 0,
++      step = 0,
++      done = 0;
+     // 追踪弹会跟着拐弯，每个节点各带一颗
+     const chase = this.homers.length ? this.homers[0] : null;
+     if (chase) (XH[0] = chase.x), (XH[1] = chase.y), (XH[2] = chase.ux), (XH[3] = chase.uy);
+     for (let layer = 0; layer < layers && live > 0; layer++) {
++      const L = LAYER[layer];
+       const begin = total;
+       const seen = new Set<number>();
+       const turn = Math.floor(this.rand() * 9);
+-      for (let q = 0; q < 9; q++) {
++      const wide = layer < 4 ? 4 : 8;
++      let late = false;
++      for (let q = 0; q < 9 && !late; q++) {
+         for (let n = from; n < from + live; n++) {
+           if (total - begin >= cap || total >= XMAX) break;
++          if ((n & 7) === 0 && performance.now() > stop) {
++            late = true;
++            break;
++          }
+           const m = (q * 4 + n * 2 + turn) % 9;
+           const st = (m % 3) - 1,
+             th = ((m / 3) | 0) - 1;
+@@ -1685,16 +1702,16 @@
+             h.y = XH[n * 4 + 1];
+             h.ux = XH[n * 4 + 2];
+             h.uy = XH[n * 4 + 3];
+-            h.age = chase.age + layer * L * SDT;
+-            h.life = chase.life - layer * L * SDT;
++            h.age = chase.age + step * SDT;
++            h.life = chase.life - step * SDT;
+             h.speed = chase.speed;
+           }
+           for (let k = 1; k <= L; k++) {
+             const ox = px,
+               oy = py;
+-            fine = layer < 2;
++            fine = step < 12;
+             advance(st, th);
+-            if (this.struck(layer * L + k, ox, oy)) {
++            if (this.struck(step + k, ox, oy)) {
+               ok = false;
+               break;
+             }
+@@ -1702,7 +1719,7 @@
+               flyHomer(h, px, py);
+               const dx = h.x - px,
+                 dy = h.y - py;
+-              if (layer * L + k > this.safeUntil && dx * dx + dy * dy < 1100 && touches(dx, dy, pc, ps, 1.2)) {
++              if (step + k > this.safeUntil && dx * dx + dy * dy < 1100 && touches(dx, dy, pc, ps, 1.2)) {
+                 ok = false;
+                 break;
+               }
+@@ -1710,7 +1727,7 @@
+           }
+           fine = false;
+           if (!ok) continue;
+-          const key = ((px / 5) | 0) * 40009 + ((py / 5) | 0) * 131 + Math.round((Math.atan2(ps, pc) + 4) * 4);
++          const key = ((px / wide) | 0) * 40009 + ((py / wide) | 0) * 131 + Math.round((Math.atan2(ps, pc) + 4) * 3);
+           if (seen.has(key)) continue;
+           seen.add(key);
+           XX[total] = px;
+@@ -1719,6 +1736,7 @@
+           XS[total] = ps;
+           XP[total] = n;
+           XM[total] = m;
++          XR[total] = layer === 0 ? m : XR[n];
+           if (chase) {
+             XH[total * 4] = h.x;
+             XH[total * 4 + 1] = h.y;
+@@ -1729,19 +1747,36 @@
+           total++;
+         }
+       }
++      if (total === begin) break;
+       from = begin;
+       live = total - begin;
+-    }
+-    if (!deepest) return false;
+-    const chain: number[] = [];
+-    for (let n = deepest; n > 0; n = XP[n]) chain.push(XM[n]);
+-    chain.reverse();
+-    for (let k = 0; k < K; k++) {
+-      const m = chain[Math.min(chain.length - 1, (k / L) | 0)];
+-      ST[plan * K + k] = (m % 3) - 1;
+-      TH[plan * K + k] = ((m / 3) | 0) - 1;
+-    }
+-    return true;
++      step += L;
++      done = layer + 1;
++      if (late) break;
++    }
++    if (!deepest) return 0;
++    let rows = 0,
++      used = 0;
++    for (let n = from + live - 1; n >= from && rows < 5; n--) {
++      if (used & (1 << XR[n])) continue;
++      used |= 1 << XR[n];
++      const chain: number[] = [];
++      for (let q = n; q > 0; q = XP[q]) chain.push(XM[q]);
++      chain.reverse();
++      const row = (plan + rows) * K;
++      let k = 0;
++      for (let layer = 0; layer < done; layer++)
++        for (let i = 0; i < LAYER[layer] && k < K; i++, k++) {
++          ST[row + k] = (chain[layer] % 3) - 1;
++          TH[row + k] = ((chain[layer] / 3) | 0) - 1;
++        }
++      for (; k < K; k++) {
++        ST[row + k] = 0;
++        TH[row + k] = 0;
++      }
++      rows++;
++    }
++    return rows;
+   }
+   private scout: Homer = { x: 0, y: 0, ux: 0, uy: 0, age: 0, life: 0, speed: 0 };
+   /** 激光、电磁炮扣下扳机后车会被钉住：钉住那一阵会不会挨打。返回第几步，999 = 没事。 */
+@@ -3306,6 +3341,8 @@
+   POSE_LOSS = new Float64Array(40);
+ const NEARB = new Int16Array(40);
+ /** 逃生搜索的节点：位置、朝向、从哪来、用的哪种操作。 */
++/** 逃生搜索每层走几步，加起来是 K。 */
++const LAYER = [3, 3, 3, 3, 4, 6, 6, 8, 9, 9, 9, 9];
+ const XMAX = 700;
+ const XH = new Float32Array(XMAX * 4);
+ const XX = new Float32Array(XMAX),
+@@ -3313,6 +3350,7 @@
+   XC = new Float32Array(XMAX),
+   XS = new Float32Array(XMAX),
+   XP = new Int16Array(XMAX),
++  XR = new Int8Array(XMAX),
+   XM = new Int8Array(XMAX);
+ const SX = new Float32Array(W),
+   SY = new Float32Array(W);

@@ -1,0 +1,72 @@
+--- 第18版
++++ 第19版
+@@ -55,6 +55,9 @@
+   bluff: 0.7,
+   final: 1,
+   chase: 1.5,
++  reserve: 2,
++  sure: 0.45,
++  ally: 0.65,
+ };
+ 
+ // ───────────────────────── 常数 ─────────────────────────
+@@ -1282,7 +1285,7 @@
+     // 剩的时间越少，命越不值钱：到点还没分出胜负，活着也没有分
+     const left = Math.max(1, ROUND - o.match.elapsed);
+     const worth = P.tau > 0 ? (1 - Math.exp(-left / P.tau)) / (1 - Math.exp(-ROUND / P.tau)) : 1;
+-    this.life = (me.shield ? 0.4 : 1) * worth;
++    this.life = (me.shield ? 0.4 : 1) * worth * (this.foes.some((f) => f.friend) ? P.ally : 1);
+     this.spray = P.spray * (0.25 + 0.75 * Math.exp(-o.match.elapsed / 35));
+     const shots = armed && rivals && !boom ? this.scanShots(o, cool, begun) : [];
+     this.shots = shots;
+@@ -1881,6 +1884,11 @@
+           }
+           if (armed && k >= his && k > safe) {
+             now = AIM[AIM_ROW[((1 + (dx * f.c + dy * f.s) / (d + 1e-6)) * 100) | 0] + k];
++            if (h === 1) {
++              // 冲过来的人炮口早就朝着前面了，一照面就能开火
++              const met = 0.8 * AIM[AIM_ROW[((1 + (dx * AC[a0 + k] + dy * AS[a0 + k]) / (d + 1e-6)) * 100) | 0] + (k < 5 ? k : 5)];
++              if (met > now) now = met;
++            }
+             theirs = (Math.max(0, now - fired) + fired * 0.06) * p;
+           }
+           if (mine === 0 && theirs < 0.0015) continue;
+@@ -2351,7 +2359,8 @@
+       if (x < E_X0[g] || x > E_X1[g] || y < E_Y0[g] || y > E_Y1[g]) continue;
+       for (let r = 0; r < n; r++) {
+         const id = e * M + r;
+-        if (E_DEAD[id] < k) continue;
++        // 按已有的子弹他早该死了：可他未必真死，近处补一枪照样算
++        if (E_DEAD[id] < k && (!mark || k > 12)) continue;
+         if (mark && E_HIT[id] === stamp) continue;
+         const i = id * W + k;
+         const dx = x - EX[i],
+@@ -3019,7 +3028,7 @@
+     const a = me.ammo;
+     const base = a >= 8 ? 0.002 : a === 7 ? 0.004 : a === 6 ? 0.007 : a === 5 ? 0.012 : a === 4 ? 0.022 : a === 3 ? 0.04 : a === 2 ? 0.08 : 0.14;
+     const refill = Math.max(0.5, 2 - Math.floor(o.match.elapsed / 20) * 0.5) / 2;
+-    return P.ammoCost * base * refill;
++    return P.ammoCost * base * refill * (a <= 4 ? P.reserve : 1);
+   }
+   /** 当前折线当作一枪：从第 t0 帧飞出，扫过所有车的推演，做记号。 */
+   private markPath(t0: number, speed: number): void {
+@@ -3038,7 +3047,9 @@
+         nat = 0;
+       for (let r = 0; r < n; r++) {
+         const id = e * M + r;
+-        if (E_HIT[id] === stamp && (E_DEAD[id] === 999 || E_DEAD[id] > E_HITK[id])) {
++        if (E_HIT[id] === stamp && E_DEAD[id] !== 999 && E_DEAD[id] <= E_HITK[id]) {
++          if (E_HITK[id] * SDT >= f.aegis) rush += (1 - P.sure) * HURRY_TICK[Math.max(0, Math.min(300, Math.round(E_HITK[id] * TICKS - this.launch)))];
++        } else if (E_HIT[id] === stamp) {
+           const t = E_HITK[id] * SDT;
+           if (t < f.aegis) continue;
+           hit++;
+@@ -3046,7 +3057,7 @@
+           rush += HURRY_TICK[Math.max(0, Math.min(300, Math.round(E_HITK[id] * TICKS - this.launch)))];
+         }
+       }
+-      if (!hit) continue;
++      if (!hit && rush === 0) continue;
+       const h0 = f.doomed,
+         h = hit / n,
+         h1 = Math.min(1, h0 + h);

@@ -1,0 +1,60 @@
+--- 第26版
++++ 第27版
+@@ -1328,6 +1328,9 @@
+     this.selectBullets(me.x, me.y, me.id, me.magnet ?? 0);
+     this.myId = me.id;
+     this.mines = o.mines;
++    let nearest = 24.5;
++    for (const m of o.mines) nearest = Math.min(nearest, Math.hypot(m.x - me.x, m.y - me.y));
++    this.mineReach = Math.max(22.3, nearest - 0.5) ** 2;
+     this.safeUntil = Math.floor(Math.max(me.aegis ?? 0, me.magnet ?? 0) / SDT);
+     const danger = this.relevantCount + this.homers.length + this.beams.length > 0;
+     // 上一次想完还是每条都会死，或者原来的打算现在会死：先花时间找活路，别的往后排
+@@ -1540,11 +1543,13 @@
+       if (m.armIn > k * SDT || m.life < k * SDT) continue;
+       const dx = m.x - px,
+         dy = m.y - py;
+-      if (dx * dx + dy * dy < 25 * 25) return true;
++      if (dx * dx + dy * dy < this.mineReach) return true;
+     }
+     return false;
+   }
+   private mines: BotContext['mines'] = [];
++  /** 离地雷多近算踩到（平方）：平时多留两像素，已经贴着雷了就只按规则的 22 像素算，不然会吓得不敢动。 */
++  private mineReach = 576;
+   private myId = 0;
+   private safeUntil = 0;
+   /** 第 plan 条开法走到第 k0 步以后，随便换几种开法，有几成还能活到最后。 */
+@@ -2668,7 +2673,7 @@
+       let rival = 1e9;
+       for (const f of this.foes) rival = Math.min(rival, pathLength(f.x, f.y, cell, p.x, p.y));
+       const like =
+-        p.type === 'shield' ? (me.shield ? 0 : 1) : p.type === 'aegis' ? 0.8 : p.type === 'magnet' ? 0.7 : p.type === 'rapid' ? 0.9 : p.type === 'scatter' ? 0.8 : p.type === 'laser' ? 0.8 : p.type === 'rail' ? 0.9 : p.type === 'homing' ? 0.8 : p.type === 'frag' ? 0.6 : p.type === 'camo' ? 0.4 : 0.15;
++        p.type === 'shield' ? (me.shield ? 0 : 1) : p.type === 'aegis' ? 0.8 : p.type === 'magnet' ? 0.7 : p.type === 'rapid' ? 0.9 : p.type === 'scatter' ? 0.8 : p.type === 'laser' ? 0.8 : p.type === 'rail' ? 0.9 : p.type === 'homing' ? 0.8 : p.type === 'frag' ? 0.6 : p.type === 'camo' ? 0.4 : 0;
+       let gain = like * (1 - mine / 620);
+       if (rival < mine - 40) gain *= 0.35;
+       if (gain > bestGain) {
+@@ -2910,7 +2915,7 @@
+         if (m.armIn > k * SDT || m.life < k * SDT) continue;
+         const dx = m.x - px,
+           dy = m.y - py;
+-        if (dx * dx + dy * dy < 25 * 25) dead = k;
++        if (dx * dx + dy * dy < this.mineReach) dead = k;
+       }
+       if (dead < 999) break;
+     }
+@@ -3318,8 +3323,12 @@
+     if (power === 'laser' || power === 'rail') return this.beamGain(o, x, y, angle, t0, power === 'rail');
+     if (power === 'mine') {
+       // 往身后丢一颗：附近有敌人、又不挡自己的路就丢
+-      const close = this.foes.some((f) => !f.friend && f.path < 420);
+-      return close ? 0.08 : 0.05;
++      const at = cellOf(x, y);
++      if (this.maze!.exits[at] < 2 || this.maze!.trap[at] > 0) return 0;
++      const bx = x - Math.cos(angle) * 22,
++        by = y - Math.sin(angle) * 22;
++      for (const m of o.mines) if (Math.hypot(m.x - bx, m.y - by) < 90) return 0;
++      return this.foes.some((f) => !f.friend && f.path < 420) ? 0.08 : 0.05;
+     }
+     if (power === 'homing') {
+       trace(x, y, Math.cos(angle), Math.sin(angle), MUZZLE + 190, 6);

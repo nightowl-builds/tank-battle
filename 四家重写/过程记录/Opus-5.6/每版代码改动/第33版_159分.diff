@@ -1,0 +1,407 @@
+--- 第32版
++++ 第33版
+@@ -16,65 +16,54 @@
+   budget: 4.8,
+   death: 2.4,
+   deathDecay: 0.985,
+-  near: 0.07,
+-  risk: 2.4,
+-  goal: 0.07,
+-  engage: 150,
++  near: 0.11,
++  risk: 2.6,
++  goal: 0.1,
++  engage: 145,
+   lowAmmo: 300,
+   pickup: 0.08,
+-  trapTop: 0.12,
++  trapTop: 0.08,
+   trapPow: 8,
+   spray: 0.08,
+   ammoCost: 0.5,
+   keep: 0.005,
+-  deadEnd: 0,
+   aimDecay: 0.985,
+   plans: 110,
+   face: 0.06,
+   tight: 0.17,
+-  push: 0,
+-  flex: 0.2,
++  flex: 0.18,
+   escape: 40,
+   late: 110,
+   clutter: 0.002,
+-  duel: 1.2,
+-  duelLife: 1.3,
+-  charge: 0.4,
++  duel: 1.05,
++  duelLife: 1.1,
++  charge: 0.32,
+   corner: 0.12,
+   look: 9,
+   mate: 0.4,
+   tau: 40,
+-  rush: 0,
+-  open: 0,
+-  openNear: 5,
+-  stance: 1.8,
++  stance: 1.4,
+   swarm: 0.006,
+   slow: 2,
+   race: 1,
+   swing: 0.06,
+-  bluff: 0,
+-  final: 0,
+-  chase: 2.5,
++  chase: 3,
+   few: 2,
+   first: 3,
+   taper: 0.6,
+-  early: 1,
+   exact: 12,
+-  beam: 0.5,
++  beam: 1,
+   back: 1,
+   narrow: 2.2,
+-  aim: 1,
+-  hush: 0.65,
+-  press: 1,
+-  ram: 2.5,
++  hush: 0.9,
++  ram: 1.2,
+   prize: 0.6,
+   cross: 0.5,
+   hunt: 1.5,
+   probe: 4,
+   wide: 12,
+   extra: 2.4,
+-  reserve: 2.5,
+-  sure: 1,
++  reserve: 3,
+   ally: 0.65,
+ };
+ 
+@@ -155,19 +144,10 @@
+ /** 每半帧步一格：第 i 格 = i 帧的反应时间。 */
+ const HURRY_TICK = Float32Array.from({ length: 301 }, (_, t) => lookup(HURRY, t / 120));
+ 
+-/** 敌人炮口离我还差几弧度 → 几秒内会朝我开出一枪直射的机会（录像统计，按强手取值）。 */
++/** 敌人炮口离我还差几弧度 → 几秒内会朝我开出一枪直射的机会（录像里几千次照面的统计）。 */
+ const AIM_T = [0, 0.13, 0.27, 0.4, 0.6, 0.8, 1, 1.5];
+ const AIM_A = [0.1, 0.47, 1.05, 1.8, 2.7, 3.2];
+ const AIM_P = [
+-  [0.1, 0.42, 0.55, 0.58, 0.64, 0.68, 0.7, 0.75],
+-  [0.02, 0.14, 0.3, 0.34, 0.44, 0.5, 0.53, 0.58],
+-  [0, 0.01, 0.1, 0.17, 0.28, 0.4, 0.46, 0.52],
+-  [0, 0, 0.01, 0.03, 0.14, 0.22, 0.3, 0.42],
+-  [0, 0, 0, 0, 0.02, 0.09, 0.15, 0.28],
+-  [0, 0, 0, 0, 0.01, 0.05, 0.1, 0.2],
+-];
+-/** 同样的统计，换成更多录像、所有对手一起算：炮口偏开一大半圈的，比原来以为的慢得多。 */
+-const AIM_Q = [
+   [0.1, 0.42, 0.53, 0.57, 0.63, 0.68, 0.71, 0.73],
+   [0.02, 0.12, 0.22, 0.28, 0.35, 0.4, 0.43, 0.48],
+   [0, 0.01, 0.08, 0.14, 0.24, 0.31, 0.35, 0.41],
+@@ -177,7 +157,7 @@
+ ];
+ const AIM_COLS = 46;
+ /** 第 a 行（每行 0.1 弧度）第 k 步：到那时已经开过一枪的机会。 */
+-const aimTable = (from: number[][]) => Float32Array.from({ length: 33 * AIM_COLS }, (_, i) => {
++const AIM = Float32Array.from({ length: 33 * AIM_COLS }, (_, i) => {
+   const a = ((i / AIM_COLS) | 0) / 10,
+     t = (i % AIM_COLS) * SDT;
+   let r = 0;
+@@ -185,12 +165,11 @@
+   const u = Math.min(1, Math.max(0, (a - AIM_A[r]) / (AIM_A[r + 1] - AIM_A[r])));
+   const row = (q: number) =>
+     lookup(
+-      AIM_T.map((x, j) => [x, from[q][j]]),
++      AIM_T.map((x, j) => [x, AIM_P[q][j]]),
+       t,
+     );
+   return row(r) * (1 - u) + row(r + 1) * u;
+ });
+-const AIM = aimTable(P.aim > 0 ? AIM_Q : AIM_P);
+ /** 余弦 → 上表第几行的开头。 */
+ const AIM_ROW = Int32Array.from({ length: 202 }, (_, i) => Math.min(32, Math.round(Math.acos(Math.min(1, Math.max(-1, i / 100 - 1))) * 10)) * AIM_COLS);
+ 
+@@ -1332,7 +1311,13 @@
+     const elapsedTicks = this.lastTick ? context.tick - this.lastTick : 0;
+     this.lastTick = context.tick;
+     this.budget = P.budget - this.trim;
+-    const decision = this.think(o, begun, elapsedTicks);
++    let decision: Decision;
++    try {
++      decision = this.think(o, begun, elapsedTicks);
++    } catch {
++      // 万一哪里算崩了：照上次的打算接着开，别愣在原地
++      decision = { segments: [{ ticks: TICKS, steer: this.keepSteer[1], throttle: this.keepThrottle[1] }] };
++    }
+     const took = performance.now() - begun;
+     this.trim = took > 7 ? Math.min(2.4, this.trim + (took > 9 ? 0.6 : 0.25)) : Math.max(0, this.trim - 0.012);
+     return decision;
+@@ -1351,7 +1336,6 @@
+       if (t.alive && t.charging && t.id !== me.id)
+         this.beams.push({ step: Math.max(1, Math.ceil(t.charging.left / SDT)), path: t.charging.path as { x: number; y: number }[], radius: t.charging.radius ?? 2.7, from: 0 });
+     this.selectBullets(me.x, me.y, me.id, me.magnet ?? 0);
+-    this.myId = me.id;
+     this.mines = o.mines;
+     let nearest = 24.5;
+     for (const m of o.mines) nearest = Math.min(nearest, Math.hypot(m.x - me.x, m.y - me.y));
+@@ -1362,7 +1346,7 @@
+     let saved = 0;
+     if (P.escape > 0 && danger) {
+       let bad = this.doomed;
+-      if (!bad && this.hasKeep && P.early > 0) {
++      if (!bad && this.hasKeep) {
+         this.recall(0, elapsedTicks);
+         bad = this.roll(0, me.x, me.y, c0, s0, o) < K;
+       }
+@@ -1389,7 +1373,7 @@
+     this.again = me.ammo + me.powerShots <= 1 && !infinite ? 14 + Math.ceil(ammoRefillInterval(o.match.elapsed) / SDT / 2) : me.power === 'rapid' ? 4 : 14;
+     // 剩的时间越少，命越不值钱：到点还没分出胜负，活着也没有分
+     const left = Math.max(1, ROUND - o.match.elapsed);
+-    const worth = P.tau > 0 ? (1 - Math.exp(-left / P.tau)) / (1 - Math.exp(-ROUND / P.tau)) : 1;
++    const worth = (1 - Math.exp(-left / P.tau)) / (1 - Math.exp(-ROUND / P.tau));
+     this.life = (me.shield ? 0.4 : 1) * worth * (this.foes.some((f) => f.friend) ? P.ally : 1);
+     this.spray = P.spray * (0.25 + 0.75 * Math.exp(-o.match.elapsed / 35));
+     const shots = armed && rivals && !boom ? this.scanShots(o, cool, begun) : [];
+@@ -1577,7 +1561,6 @@
+   private mines: BotContext['mines'] = [];
+   /** 离地雷多近算踩到（平方）：平时多留两像素，已经贴着雷了就只按规则的 22 像素算，不然会吓得不敢动。 */
+   private mineReach = 576;
+-  private myId = 0;
+   private safeUntil = 0;
+   /** 第 plan 条开法走到第 k0 步以后，随便换几种开法，有几成还能活到最后。 */
+   private flexOf(plan: number, k0: number): number {
+@@ -1770,8 +1753,6 @@
+       this.mateLeft--;
+       const from = Math.max(1, Math.ceil(t0 / TICKS));
+       if (this.trapped(e, from, this.lastStep, Math.min(K, far + 8))) bonus += P.mate * f.worth * (1 - far / 110);
+-      // 细查下来他还有路可逃：那这一枪就没那么值钱
+-      else bonus -= P.bluff * P.trapTop * (1 - Math.pow(f.doomed, P.trapPow)) * f.worth;
+     }
+     return bonus;
+   }
+@@ -2138,7 +2119,7 @@
+   private account(plan: number, dead: number, o: BotContext): void {
+     DEAD[plan] = dead;
+     FIRE[plan] = 0;
+-    const base = this.judge(plan, dead, o) + BONUS[plan];
++    const base = this.judge(plan, dead) + BONUS[plan];
+     const fight = this.close.length > 0 && P.duel > 0;
+     const i = SHOT[plan];
+     if (i >= 0) {
+@@ -2153,7 +2134,7 @@
+       const after = (fight ? this.duel(plan, Math.min(dead, back), shot.ticks / TICKS + this.again, Math.max(1, Math.ceil(shot.ticks / TICKS))) : 0) - this.danger();
+       if (back < dead) {
+         DEAD[plan] = back;
+-        SCORE[plan] = this.judge(plan, back, o) + gain + after;
++        SCORE[plan] = this.judge(plan, back) + gain + after;
+       } else SCORE[plan] = base + gain + after;
+       return;
+     }
+@@ -2162,7 +2143,7 @@
+     const row = this.quickRow(o, ST[plan * K], TH[plan * K]);
+     if (row < 0) return;
+     const back = Math.min(this.ownHit(plan, row, dead), this.pinnedHit(plan, 1));
+-    const with_ = (back < dead ? this.judge(plan, back, o) + BONUS[plan] : base) + this.quickV[row] + (fight ? this.duel(plan, Math.min(dead, back), 1 + this.again, 1) : 0) - this.danger();
++    const with_ = (back < dead ? this.judge(plan, back) + BONUS[plan] : base) + this.quickV[row] + (fight ? this.duel(plan, Math.min(dead, back), 1 + this.again, 1) : 0) - this.danger();
+     if (with_ > SCORE[plan]) {
+       SCORE[plan] = with_;
+       FIRE[plan] = this.quickV[row];
+@@ -2377,8 +2358,6 @@
+       const e = order[rank];
+       const f = this.foes[e];
+       f.worth = f.friend ? -1.6 : 1 + P.prize / Math.max(1, rivals);
+-      // 最后一个对手：打掉他连本带利 3 分，扣掉“现在这样本来就能指望的分”
+-      if (!f.friend && rivals === 1 && P.final > 0) f.worth = 3 - 1.8 * (1 - Math.exp(-Math.max(0, ROUND - o.match.elapsed) / 30));
+       if (f.shield) f.worth *= 0.35;
+       if (f.camo) f.worth *= 0.15;
+       const d = Math.hypot(f.x - me.x, f.y - me.y);
+@@ -2452,7 +2431,6 @@
+           second = (((to / COLS) | 0) + 0.5) * CELL - f.y;
+         const gear = first * f.c + second * f.s >= 0 ? 1 : -1;
+         const at = begin();
+-        this.driveRow = -1;
+         for (let k2 = 1; k2 <= K; k2++) {
+           if (k2 > pin) this.driveStep(far, gx, gy, gear, -1, 0);
+           EX[at + k2] = px;
+@@ -2619,47 +2597,8 @@
+         V_TO[NV] = last;
+         V_E[NV] = e;
+         // 越晚才能打出来，越不用现在就躲
+-        V_W[NV] = P.slow > 0 ? Math.exp((-turn * TURN) / P.slow) * (1 - 0.4 * Math.min(1, cool / 66)) : 1 - (0.6 * t0) / 66;
++        V_W[NV] = Math.exp((-turn * TURN) / P.slow) * (1 - 0.4 * Math.min(1, cool / 66));
+         if (V_TO[NV] >= V_FROM[NV]) NV++;
+-      }
+-      // 他也可能先冲过来再打：沿最短的路朝我开 0.4 秒、0.8 秒，到那儿再开火
+-      if (f.path > 420 || P.push <= 0) continue;
+-      px = f.x;
+-      py = f.y;
+-      pc = f.c;
+-      ps = f.s;
+-      for (let k = 1; k <= 24; k++) {
+-        this.driveStep(mine, me.x, me.y, 1, -1, 0);
+-        if (k !== 12 && k !== 24) continue;
+-        const qx = px,
+-          qy = py,
+-          qa = Math.atan2(ps, pc),
+-          kc = pc,
+-          ks = ps;
+-        const ex = me.x - qx,
+-          ey = me.y - qy;
+-        const away = Math.hypot(ex, ey);
+-        if (away < 260) {
+-          const face = Math.atan2(ey, ex);
+-          const gap = clamp(20 / Math.max(away - 20, 30), 0.09, 0.32);
+-          for (let i = -2; i <= 2 && NV < MAXV; i++) {
+-            const angle = face + i * gap;
+-            const t0 = Math.max(k * TICKS + Math.abs(wrap(angle - qa)) / TURN, cool);
+-            if (t0 > 130) continue;
+-            trace(qx, qy, Math.cos(angle), Math.sin(angle), MUZZLE + 130, 1);
+-            if (TN > 1 && TS[1] < MUZZLE) continue;
+-            const last = sampleInto(VX, VY, NV, SHELL_SPEED, t0, MUZZLE);
+-            V_FROM[NV] = Math.ceil(t0 / TICKS);
+-            V_TO[NV] = last;
+-            V_E[NV] = e;
+-            V_W[NV] = P.push * (1 - (0.6 * t0) / 130);
+-            if (last >= V_FROM[NV]) NV++;
+-          }
+-        }
+-        px = qx;
+-        py = qy;
+-        pc = kc;
+-        ps = ks;
+       }
+     }
+   }
+@@ -2686,7 +2625,7 @@
+       this.goalX = target.x;
+       this.goalY = target.y;
+       // 快到时间了还没分出胜负，等着没有分：靠近点打
+-      this.goalWant = me.ammo <= 2 && time < 70 ? P.lowAmmo : time > 85 && P.rush <= 0 ? P.late : P.engage;
++      this.goalWant = me.ammo <= 2 && time < 70 ? P.lowAmmo : time > 85 ? P.late : P.engage;
+       this.goalWeight = P.goal;
+       // 开局人多、弱手也多：靠近点抢人头，别等别人捡走
+       if (P.hunt > 0 && time < 25 && me.ammo >= 4 && this.foes.length >= 4 && !this.foes.some((f) => f.friend)) (this.goalWant = 100), (this.goalWeight = P.goal * P.hunt);
+@@ -2695,13 +2634,7 @@
+       // 他的炮口没朝着我、我又打得了：趁机贴上去
+       if (P.chase > 0 && target.path < 300 && !target.shield && target.aegis <= 0 && target.magnet <= 0 && !target.camo && me.cooldown < 0.3 && (me.ammo >= 2 || me.powerShots > 0)) {
+         const off = Math.abs(wrap(this.lookAt(target.x, target.y, me.x, me.y) - target.a));
+-        if (off > 1.1 || (P.press > 0 && target.busy && off > 0.3)) (this.goalWant = 45), (this.goalWeight = P.goal * P.chase);
+-      }
+-      const left = ROUND - time;
+-      if (left < P.rush) {
+-        const hurry = clamp(1 - (left - 10) / Math.max(1, P.rush - 10), 0, 1);
+-        this.goalWant = Math.min(this.goalWant, P.engage * (1 - hurry));
+-        this.goalWeight = P.goal * (1 + 1.5 * hurry);
++        if (off > 1.1 || (target.busy && off > 0.3)) (this.goalWant = 45), (this.goalWeight = P.goal * P.chase);
+       }
+     } else {
+       this.goalCell = myCell;
+@@ -2787,7 +2720,6 @@
+       TH[a + k] = t;
+     }
+   }
+-  private driveRow = -1;
+   /** 朝 goal 格开一步（正在推演的车），把用的操作写进第 row 行第 k 格。 */
+   private driveStep(goal: number, gx: number, gy: number, gear: number, row: number, k: number): void {
+     const at = cellOf(px, py);
+@@ -3074,20 +3006,13 @@
+   }
+   private beams: { step: number; path: { x: number; y: number }[]; radius: number; from: number }[] = [];
+ 
+-  private judge(plan: number, dead: number, o: BotContext): number {
+-    const me = o.self;
++  private judge(plan: number, dead: number): number {
+     let score = 0;
+     if (dead < 999) score -= P.death * Math.pow(P.deathDecay, dead) * this.life;
+     score -= P.near * this.planNear * this.life;
+     const end = plan * W + Math.min(K, dead);
+     const mid = plan * W + Math.min(K >> 1, dead);
+     score += this.goalWeight * (0.6 * this.potential(PX[end], PY[end]) + 0.4 * this.potential(PX[mid], PY[mid]));
+-    const last = cellOf(PX[end], PY[end]);
+-    const trap = this.maze!.trap[last];
+-    if (trap && this.goalWant > 0) score -= P.deadEnd * Math.min(3, trap);
+-    // 岔路口好躲，过道和死角不好躲
+-    const exits = this.maze!.exits;
+-    score += P.open * (0.6 * ROOMY[exits[last]] * this.heat(PX[end], PY[end]) + 0.4 * ROOMY[exits[cellOf(PX[mid], PY[mid])]] * this.heat(PX[mid], PY[mid])) * this.life;
+     if (P.swarm > 0) score -= P.swarm * (this.swarmAt(plan, Math.min(30, dead)) + this.swarmAt(plan, Math.min(60, dead))) * this.life;
+     if (P.stance > 0 && this.close.length) {
+       let sum = 0;
+@@ -3110,16 +3035,6 @@
+       score += this.facing(PX[i], PY[i], PC[i], PS[i]) * 0.6 + this.facing(PX[j], PY[j], PC[j], PS[j]) * 0.4;
+     }
+     return score;
+-  }
+-  /** 敌人越近，“好不好躲”越要紧。 */
+-  private heat(x: number, y: number): number {
+-    let near = 1e9;
+-    for (const f of this.foes) {
+-      if (f.friend) continue;
+-      const d = (f.x - x) * (f.x - x) + (f.y - y) * (f.y - y);
+-      if (d < near) near = d;
+-    }
+-    return near > 90000 ? 1 : 1 + P.openNear * clamp((300 - Math.sqrt(near)) / 180, 0, 1);
+   }
+   /** 第 k 步时身边 110 像素里有几颗子弹。 */
+   private swarmAt(plan: number, k: number): number {
+@@ -3273,15 +3188,12 @@
+         nat = 0;
+       for (let r = 0; r < n; r++) {
+         const id = e * M + r;
+-        if (E_HIT[id] === stamp && E_DEAD[id] !== 999 && E_DEAD[id] <= E_HITK[id]) {
+-          if (E_HITK[id] * SDT >= f.aegis) rush += (1 - P.sure) * HURRY_TICK[Math.max(0, Math.min(300, Math.round(E_HITK[id] * TICKS - this.launch)))];
+-        } else if (E_HIT[id] === stamp) {
+-          const t = E_HITK[id] * SDT;
+-          if (t < f.aegis) continue;
+-          hit++;
+-          if (r < 3) nat++;
+-          rush += HURRY_TICK[Math.max(0, Math.min(300, Math.round(E_HITK[id] * TICKS - this.launch)))];
+-        }
++        // 这种躲法早就会撞上别的子弹，不算这一枪的功劳
++        if (E_HIT[id] !== stamp || (E_DEAD[id] !== 999 && E_DEAD[id] <= E_HITK[id])) continue;
++        if (E_HITK[id] * SDT < f.aegis) continue;
++        hit++;
++        if (r < 3) nat++;
++        rush += HURRY_TICK[Math.max(0, Math.min(300, Math.round(E_HITK[id] * TICKS - this.launch)))];
+       }
+       if (!hit && rush === 0) continue;
+       if (rush > 0 && P.back > 0) rush *= this.cornered(e);
+@@ -3341,8 +3253,7 @@
+     return 0;
+   }
+   /** 激光、电磁炮：光路上在那一刻压住多少种躲法。 */
+-  private beamGain(o: BotContext, x: number, y: number, angle: number, t0: number, rail: boolean): number {
+-    const me = o.self;
++  private beamGain(x: number, y: number, angle: number, t0: number, rail: boolean): number {
+     const k = Math.min(K, Math.ceil((t0 + (rail ? WEAPONS.rail.windup : WEAPONS.laser.windup) * 120) / TICKS));
+     const c = Math.cos(angle),
+       s = Math.sin(angle);
+@@ -3373,7 +3284,6 @@
+       const h = hit / Math.max(1, n);
+       total += (f.friend ? h : 0.8 * h * h) * f.worth;
+     }
+-    void me;
+     return total;
+   }
+   /** 从 (x,y) 朝 angle 开一枪值多少（不减弹药价）。 */
+@@ -3381,7 +3291,7 @@
+     this.launch = t0;
+     this.launchAngle = angle;
+     const power = o.self.powerShots > 0 || o.self.power === 'rapid' || o.self.power === 'scatter' ? o.self.power : null;
+-    if (power === 'laser' || power === 'rail') return this.beamGain(o, x, y, angle, t0, power === 'rail');
++    if (power === 'laser' || power === 'rail') return this.beamGain(x, y, angle, t0, power === 'rail');
+     if (power === 'mine') {
+       // 往身后丢一颗：附近有敌人、又不挡自己的路就丢
+       const at = cellOf(x, y);
+@@ -3543,8 +3453,6 @@
+   [1, 0, 11, 0, -1],
+   [-1, 0, 11, 0, -1],
+ ];
+-/** 一格有几个出口 → 有多好躲。 */
+-const ROOMY = [-2, -1.6, 0, 1, 1.25];
+ /** 在哪几步看站位，各占多重。 */
+ const STANCE_AT = [8, 18, 32];
+ const STANCE_W = [0.35, 0.35, 0.3];

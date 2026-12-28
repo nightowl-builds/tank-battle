@@ -1,0 +1,110 @@
+--- 第46版
++++ 第47版
+@@ -14,22 +14,23 @@
+ /** 可调的数。 */
+ const P = {
+   budget: 4.8,
+-  death: 2.3,
++  death: 2.4,
+   deathDecay: 0.985,
+   near: 0.145,
+-  risk: 3.3,
+-  goal: 0.11,
+-  engage: 135,
++  risk: 3.1,
++  goal: 0.095,
++  goalMany: 0.122,
++  engage: 115,
++  engageMany: 148,
+   lowAmmo: 300,
+   pickup: 0.072,
+   trapTop: 0.055,
+-  quick: 1.2,
++  quick: 1.1,
+   room: 3.4,
+-  squeeze: 0.2,
++  squeeze: 0.13,
+   trapPow: 8,
+   spray: 0.075,
+   ammoCost: 0.5,
+-  hold: 0.03,
+   keep: 0.011,
+   aimDecay: 0.985,
+   plans: 80,
+@@ -49,11 +50,10 @@
+   stance: 1,
+   swarm: 0.007,
+   slow: 2.6,
+-  race: 1,
++  race: 1.25,
+   swing: 0.06,
+   chase: 3,
+-  soft: 1,
+-  press: 0,
++  press: 1,
+   turned: 1.1,
+   ready: 0.3,
+   few: 2,
+@@ -1315,8 +1315,6 @@
+   private goalY = 0;
+   private goalWant = 0;
+   private goalWeight = 0;
+-  /** 比想要的距离更近时，扣分打几折。 */
+-  private goalSoft = 1;
+   private seq = 1;
+   private lastTick = 0;
+   private homers: Homer[] = [];
+@@ -1422,12 +1420,6 @@
+     const boom = this.myFrag >= 0 && rivals;
+     this.pinSteps = me.powerShots > 0 && me.power === 'laser' ? Math.ceil(WEAPONS.laser.windup / SDT) + 1 : me.powerShots > 0 && me.power === 'rail' ? Math.ceil(WEAPONS.rail.windup / SDT) + 1 : 0;
+     this.price = this.ammoPrice(o, infinite) + P.clutter;
+-    if (P.hold > 0 && me.powerShots <= 0 && me.power !== 'rapid') {
+-      // 敌人就在近处：炮膛里这一发要留给好机会，不拿去乱开
+-      let near = 1e9;
+-      for (const f of this.foes) if (!f.friend) near = Math.min(near, f.path);
+-      this.price += P.hold * clamp((250 - near) / 110, 0, 1);
+-    }
+     this.quickN = 0;
+     this.mateLeft = P.probe;
+     this.quickMode = !rivals || cool > TICKS ? 0 : boom ? 2 : armed ? 1 : 0;
+@@ -2706,7 +2698,6 @@
+   private pickGoal(o: BotContext, myCell: number): void {
+     const me = o.self;
+     const time = o.match.elapsed;
+-    this.goalSoft = 1;
+     let target: Foe | null = null,
+       best = 1e9;
+     for (const f of this.foes) {
+@@ -2726,9 +2717,10 @@
+       this.goalX = target.x;
+       this.goalY = target.y;
+       // 快到时间了还没分出胜负，等着没有分：靠近点打
+-      this.goalWant = me.ammo <= 2 && time < 70 ? P.lowAmmo : time > 85 ? P.late : P.engage;
+-      this.goalWeight = P.goal;
+-      if (me.ammo > 2 || time >= 70) this.goalSoft = P.soft;
++      const crowd = this.foes.filter((f) => !f.friend).length > 1;
++      const goal = crowd ? P.goalMany : P.goal;
++      this.goalWant = me.ammo <= 2 && time < 70 ? P.lowAmmo : time > 85 ? P.late : crowd ? P.engageMany : P.engage;
++      this.goalWeight = goal;
+       // 他打空了，我还有子弹：追上去
+       if (time < 70 && target.ammo <= 0 && target.shots <= 0 && me.ammo >= 2 && target.path < 500) this.goalWant = Math.min(this.goalWant, 70);
+       // 他的炮口没朝着我、我又打得了：趁机贴上去
+@@ -2741,7 +2733,7 @@
+           for (const b of o.bullets) if (b.owner === me.id && Math.hypot(b.x - target.x, b.y - target.y) < 110) mine++;
+           go = mine >= 2 || (mine === 1 && (off > 0.35 || target.cooldown > 0.15));
+         }
+-        if (go) (this.goalWant = 45), (this.goalWeight = P.goal * P.chase);
++        if (go) (this.goalWant = 45), (this.goalWeight = goal * P.chase);
+       }
+     } else {
+       this.goalCell = myCell;
+@@ -3290,8 +3282,7 @@
+     return (P.face * (dx * c + dy * s) * (1 - d / 420)) / l;
+   }
+   private potential(x: number, y: number): number {
+-    const gap = pathLength(x, y, this.goalCell, this.goalX, this.goalY) - this.goalWant;
+-    return (gap < 0 ? gap * this.goalSoft : -gap) / 108;
++    return -Math.abs(pathLength(x, y, this.goalCell, this.goalX, this.goalY) - this.goalWant) / 108;
+   }
+ 
+   // ───────────── 开火 ─────────────

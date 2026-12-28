@@ -1,0 +1,107 @@
+--- 第38版
++++ 第39版
+@@ -14,7 +14,7 @@
+ /** 可调的数。 */
+ const P = {
+   budget: 4.5,
+-  death: 2.2,
++  death: 1.8,
+   deathDecay: 0.985,
+   near: 0.11,
+   risk: 2.6,
+@@ -22,32 +22,31 @@
+   engage: 120,
+   lowAmmo: 300,
+   pickup: 0.07,
+-  trapTop: 0.08,
+-  quick: 1,
+-  roam: 2,
+-  room: 2.2,
+-  squeeze: 1,
++  trapTop: 0.05,
++  quick: 1.5,
++  room: 4,
++  squeeze: 0.3,
+   trapPow: 8,
+-  spray: 0.07,
++  spray: 0.055,
+   ammoCost: 0.5,
+   keep: 0.012,
+   aimDecay: 0.985,
+-  plans: 110,
++  plans: 80,
+   face: 0.06,
+   tight: 0.17,
+   flex: 0.21,
+   escape: 40,
+   late: 130,
+   clutter: 0.001,
+-  duel: 1.1,
+-  duelLife: 1.1,
++  duel: 0.85,
++  duelLife: 1.25,
+   charge: 0.32,
+   corner: 0.12,
+   look: 9,
+-  mate: 0.4,
++  mate: 0.45,
+   tau: 40,
+-  stance: 1.4,
+-  swarm: 0.008,
++  stance: 0.8,
++  swarm: 0.01,
+   slow: 2,
+   race: 1,
+   swing: 0.06,
+@@ -59,12 +58,12 @@
+   beam: 1,
+   back: 1,
+   narrow: 2.2,
+-  hush: 0.9,
+-  ram: 1.8,
++  hush: 0.85,
++  ram: 1.4,
+   prize: 0.6,
+   cross: 0.5,
+-  probe: 4,
+-  wide: 12,
++  probe: 10,
++  wide: 18,
+   extra: 2.4,
+   reserve: 3,
+   ally: 0.65,
+@@ -1465,7 +1464,6 @@
+     }
+     // 去附近的格子
+     const near = this.nearCells(myCell);
+-    if (P.roam > 0 && this.foes.length) this.roomyCells(myCell, near);
+     for (const id of near) {
+       const gx = ((id % COLS) + 0.5) * CELL,
+         gy = (((id / COLS) | 0) + 0.5) * CELL;
+@@ -2836,26 +2834,6 @@
+       TH[plan * K + k] = t;
+     }
+   }
+-  /** 三四步以外最宽敞、又没贴着敌人的几格，也列进要去的地方。 */
+-  private roomyCells(at: number, out: number[]): void {
+-    const tight = this.maze!.tight;
+-    const found: { id: number; cost: number }[] = [];
+-    for (let id = 0; id < NN; id++) {
+-      const steps = DIST[at * NN + id];
+-      if (steps < 3 || steps > 4) continue;
+-      const x = ((id % COLS) + 0.5) * CELL,
+-        y = (((id / COLS) | 0) + 0.5) * CELL;
+-      let cost = 0.004 * tight[id];
+-      for (const f of this.foes) {
+-        if (f.friend) continue;
+-        const d = Math.hypot(f.x - x, f.y - y);
+-        if (d < 420) cost += PERIL[d | 0] * tight[id];
+-      }
+-      found.push({ id, cost });
+-    }
+-    found.sort((a, b) => a.cost - b.cost);
+-    for (let i = 0; i < P.roam && i < found.length; i++) out.push(found[i].id);
+-  }
+   private nearCells(at: number): number[] {
+     const out: number[] = [];
+     for (let k = 0; k < 4; k++) {

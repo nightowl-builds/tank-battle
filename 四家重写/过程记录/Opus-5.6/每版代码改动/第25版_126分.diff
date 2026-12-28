@@ -1,0 +1,139 @@
+--- 第24版
++++ 第25版
+@@ -47,21 +47,23 @@
+   rush: 0,
+   open: 0,
+   openNear: 5,
+-  stance: 1.6,
++  stance: 1.8,
+   swarm: 0.006,
+-  slow: 1.5,
++  slow: 2,
+   race: 1,
+-  swing: 0.05,
+-  bluff: 0.7,
+-  final: 1,
+-  chase: 1.5,
++  swing: 0.06,
++  bluff: 0,
++  final: 0,
++  chase: 2.5,
+   few: 2,
+   first: 3,
+   taper: 0.6,
+   early: 1,
++  exact: 12,
++  beam: 0.5,
+   extra: 2.4,
+-  reserve: 2,
+-  sure: 0.45,
++  reserve: 2.5,
++  sure: 1,
+   ally: 0.65,
+ };
+ 
+@@ -1721,10 +1723,16 @@
+     for (let k = 1; k <= L; k++) {
+       const ox = px,
+         oy = py;
+-      fine = step + k <= 14;
+-      advance(st, th);
+-      fine = false;
+-      if (this.struck(step + k, ox, oy) || (hazards && this.scorched(step + k))) return -1;
++      if (step + k <= P.exact) {
++        // 眼前这一小段照引擎逐帧算：粗算差一两个像素，找到的缝可能是假的
++        if (this.grazed(step + k, st, th)) return -1;
++      } else {
++        fine = step + k <= 14;
++        advance(st, th);
++        fine = false;
++        if (this.struck(step + k, ox, oy)) return -1;
++      }
++      if (hazards && this.scorched(step + k)) return -1;
+       if (chase && h.life > 0) {
+         flyHomer(h, px, py);
+         const dx = h.x - px,
+@@ -1753,6 +1761,31 @@
+       XH[id * 4 + 3] = h.uy;
+     }
+     return id;
++  }
++  /** 按引擎的算法逐帧走完第 k 步，中途有没有挨子弹。 */
++  private grazed(k: number, st: number, th: number): boolean {
++    const first = k * MAXB,
++      end = k > this.safeUntil ? first + NEAR_N[k] : first;
++    let hit = false;
++    precise(true);
++    for (let i = 1; i <= TICKS && !hit; i++) {
++      tickExact(st, th);
++      const t = (k - 1) * TICKS + i;
++      for (let q = first; q < end; q++) {
++        const b = NEAR_B[q];
++        if (t <= B_FROM[b] * TICKS) continue;
++        const j = b * (FT + 1) + t;
++        const dx = FX[j] - px,
++          dy = FY[j] - py;
++        if (dx * dx + dy * dy > 1100) continue;
++        if (touches(dx, dy, pc, ps, 0.35) || touches(FX[j - 1] - px, FY[j - 1] - py, pc, ps, 0.35)) {
++          hit = true;
++          break;
++        }
++      }
++    }
++    precise(false);
++    return hit;
+   }
+   private nodes = 0;
+   /**
+@@ -2433,6 +2466,7 @@
+     const me = o.self;
+     // 一秒内有可能贴上来的敌人，先推一遍他朝我冲过来的样子
+     this.close = [];
++    this.gunners = this.foes.filter((f) => !f.friend && !f.camo && f.shots > 0 && (f.power === 'laser' || f.power === 'rail'));
+     const mine = cellOf(me.x, me.y);
+     for (let e = 0; e < this.foes.length; e++) {
+       const f = this.foes[e];
+@@ -2931,6 +2965,12 @@
+       }
+       score += P.stance * sum;
+     }
++    // 手里有激光、电磁炮的敌人：别站在他的炮口线上，尤其别顺着线站（扣扳机到出光只有 0.35 秒，横着才跑得开）
++    if (P.beam > 0 && this.gunners.length) {
++      let sum = 0;
++      for (let i = 0; i < 3; i++) if (STANCE_AT[i] < dead) sum += STANCE_W[i] * this.exposed(plan, STANCE_AT[i]);
++      score -= P.beam * sum * this.life;
++    }
+     // 离敌人近的时候，炮口最好已经朝着他会来的方向
+     if (this.watch) {
+       const i = plan * W + Math.min(12, dead),
+@@ -2996,6 +3036,30 @@
+       total += g * (0.27 * mm * (1 - hh) * f.worth - 0.3 * hh * (1 - mm) * this.life);
+     }
+     return total;
++  }
++  /** 手里有激光、电磁炮的敌人。 */
++  private gunners: Foe[] = [];
++  /** 第 k 步时，在那些人的光束面前有多难躲（0～1）。 */
++  private exposed(plan: number, k: number): number {
++    const i = plan * W + k;
++    const x = PX[i],
++      y = PY[i];
++    let worst = 0;
++    for (const f of this.gunners) {
++      const dx = f.x - x,
++        dy = f.y - y;
++      const d = Math.hypot(dx, dy);
++      if (d < 8 || d > 620) continue;
++      const rail = f.power === 'rail';
++      if (!rail && !clearLine(x, y, f.x, f.y)) continue;
++      // 他转过来要多久
++      const off = Math.acos(clamp(-(dx * f.c + dy * f.s) / d, -1, 1)) - 0.09 * k;
++      const soon = off < 0.3 ? 1 : Math.exp(-(off - 0.3));
++      const along = Math.abs(dx * PC[i] + dy * PS[i]) / d;
++      const v = soon * (0.35 + 0.65 * along * along) * (d > 420 ? 0.6 : 1) * (rail ? 0.6 : 1);
++      if (v > worst) worst = v;
++    }
++    return worst;
+   }
+   /** 自己有没有子弹可打。 */
+   private gun = 1;

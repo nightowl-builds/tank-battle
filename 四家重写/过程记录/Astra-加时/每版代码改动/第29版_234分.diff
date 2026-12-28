@@ -1,0 +1,75 @@
+--- 第28版
++++ 第29版
+@@ -352,6 +352,7 @@
+   private targetItem = false;
+   private desired = 0;
+   private finishing=false;
++  private outnumbered=false;
+   private pressure = 0;
+   private rescue = false;
+   private aim: Aim = {angle: 0, score: 0, range: 0, until: -1};
+@@ -406,6 +407,10 @@
+     this.obstacles.length=0; this.exposure=0;
+     this.finishing=false;
+     const solo=!this.obs.tanks.some(t=>t.id!==me.id && t.team===me.team && t.alive);
++    const enemies=this.obs.enemies;
++    // 同队的敌人会互相支援。只剩我一辆时，对准落单的一辆补射，
++    // 阵营不同的敌人则可能互相消耗，避免从掩体后过早冲出去。
++    this.outnumbered=solo && enemies.length>1 && enemies.every(t=>t.team===enemies[0].team);
+     for (const t of this.obs.tanks) {
+       if (!t.alive || t.id === me.id) continue;
+       if (dist(t,me)<235 && (!t.camo||t.team===me.team)) this.obstacles.push(t);
+@@ -425,7 +430,7 @@
+       if (los && D<300) this.exposure++;
+       const v = t.camo ? 0 : 1;
+       let pinned=0;
+-      if (!t.camo && D<470 && this.obs.enemies.length>1 && solo) {
++      if (!t.camo && D<470 && enemies.length>1 && solo) {
+         for(const b of this.obs.bullets) {
+           if((b.owner===t.id&&!b.bounces) || b.held!==undefined) continue;
+           const dx=t.x-b.x,dy=t.y-b.y;
+@@ -458,7 +463,7 @@
+       if (q.path < 5) group++;
+       const allyDist=support?support[at(t)]:0;
+       // 优先处理已经被其他炮弹挤到墙角、且炮口不朝向自己的敌车。
+-      const diverted=q.pinned>1.1 && (q.ready>.21 || abs(wrap(t.angle-q.a-PI))>1.24);
++      const diverted=this.outnumbered && q.pinned>1.1 && (q.ready>.21 || abs(wrap(t.angle-q.a-PI))>1.24);
+       const s = q.path * 39 + q.d * .34 - (q.los ? 103 : 0) - (diverted?58:0) +
+         (support ? min(9,allyDist)*19 - (allyDist<4?65:0) : 0) +
+         (guard(t) > .5 || kitGuard(t) ? 250 : 0) + (t.shield ? 65 : 0) +
+@@ -502,7 +507,7 @@
+     // 队友没到或敌人迎面追击时，找有侧向出口的墙角，一边撤一边反弹射击。
+     const chase=enemy && this.moving>43 && abs(wrap(enemy.a+PI-enemy.t.angle))<1.38;
+     this.covered=false;
+-    if(enemy && !this.targetItem && !bad && !strong && !buddy && this.foes.length>1 &&
++    if(this.outnumbered && enemy && !this.targetItem && !bad && !strong && !buddy &&
+         !enemy.t.camo && enemy.path<6 && enemy.d<282 && this.exposure<=1 && me.ammo>=2) {
+       const distracted=abs(wrap(enemy.t.angle-enemy.a-PI))>1.22 || enemy.ready>.3;
+       const ready=me.cooldown<.23 && abs(wrap(enemy.a-me.angle))<1.38;
+@@ -886,7 +891,7 @@
+           if (total>360) value*=1- .00076*(total-360);
+           if (h>0 && length<23) value*=.73;
+         }
+-        value*=coeff*(1+(.05+(this.finishing?.047:0))*q.pinned);
++        value*=coeff*(1+(this.finishing ? .097:.048)*q.pinned);
+         if (value>top) {top=value; bestDist=total;}
+         cross+=min(26,value)*.15;
+       }
+@@ -1053,7 +1058,7 @@
+     }
+     const a=wrap(this.aim.angle-me.angle);
+     const backwards=this.active && this.exposure>0 && !beam && !home && abs(wrap(this.aim.angle-this.face))>1.3 &&
+-      (this.foes.length===1 || this.aim.score<77 || this.nearest<112);
++      (!this.outnumbered || this.aim.score<77 || this.nearest<112);
+     if (this.aim.score>need*.8 && !backwards) {
+       this.barrel=this.aim.angle;
+       this.pressure=clamp(this.aim.score/55,.45,2) * (beam ? 2 : 1);
+@@ -1075,7 +1080,7 @@
+     const matched=abs(a)<.043 || rate>this.aim.score*(this.nearest<140 ? 0.80:.68);
+     if (rate<need || !(matched||fast)) return;
+     if (this.active && this.exposure>0 && !beam && !home && abs(wrap(angle-this.face))>1.32 &&
+-        rate<(this.foes.length>1 && this.nearest>112?77:100)) return;
++        rate<(this.outnumbered && this.nearest>112?77:100)) return;
+     if (q && q.d<90 && abs(wrap(angle-q.a))>.12 && !beam && !home && !scatter) return;
+     if (this.targetItem && rate<83 && this.nearest>165 && !beam && !home) return;
+     if (!beam && !home && rate<82 && this.aim.range>340 && me.ammo<6 && t<55) return;

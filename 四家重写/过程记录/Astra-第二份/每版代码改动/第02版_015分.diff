@@ -1,0 +1,345 @@
+--- 第1版
++++ 第2版
+@@ -210,8 +210,8 @@
+   c: number; s: number;
+ }
+ const itemValue = {
+-  mine: -1, rapid: 3.4, scatter: 4.1, frag: 5.5, homing: 10, laser: 4, rail: 6,
+-  shield: 16, magnet: 16, aegis: 14, camo: 10,
++  mine: -1, rapid: 3.1, scatter: 3.5, frag: 5.4, homing: 14, laser: 3, rail: 9,
++  shield: 24, magnet: 22, aegis: 21, camo: 13,
+ };
+ 
+ export class ContestantBot extends AbstractPlayer {
+@@ -239,6 +239,9 @@
+   private pressure = 0;
+   private aim: Aim = {angle: 0, score: 0, range: 0, until: -1};
+   private lastShot = -2;
++  private tight = 0;
++  private readonly obstacles: Tank[]=[];
++  private exposure=0;
+   private lastDrive = 0;
+   private lastSteer = 0;
+   private nextScan = 0;
+@@ -265,8 +268,10 @@
+     this.foes.length = 0;
+     this.friends.length = 0;
+     this.nearest = 2000;
++    this.obstacles.length=0; this.exposure=0;
+     for (const t of this.obs.tanks) {
+       if (!t.alive || t.id === me.id) continue;
++      if (dist(t,me)<235 && (!t.camo||t.team===me.team)) this.obstacles.push(t);
+       if (t.team === me.team) {
+         this.friends.push(t);
+         continue;
+@@ -280,6 +285,7 @@
+         ready = max(ready, (1 - t.ammoProgress) * max(.5, 2 - .5 * Math.floor(this.t / 20)));
+       if (t.power === 'mine') ready += .8;
+       if (!t.camo) this.nearest = min(this.nearest, D + (los ? 0 : 32 * min(6, max(0, path - 2))));
++      if (los && D<300) this.exposure++;
+       const v = t.camo ? 0 : 1;
+       this.foes.push({t, d:D, path, a, los, ready, c:cos(t.angle), s:sin(t.angle),
+         vx: clamp(t.vx, -108, 108) * v, vy: clamp(t.vy, -108, 108) * v});
+@@ -305,10 +311,10 @@
+     const outnumbered = max(0, group - 1);
+     const bad = enemy && (guard(enemy.t) > .5 || kitGuard(enemy.t) || enemy.t.shield);
+     this.focus = enemy ? enemy.t.id : -1;
+-    this.spacing = (power ? 51 : strong ? 101 : late ? 119 : 166)
++    this.spacing = (power ? 39 : strong ? 95 : late ? 139 : 217)
+       + (bad ? 96 : 0) + outnumbered * 33 + (me.ammo <= 1 && this.t < 69 ? 44 : 0);
+     if (enemy && !bad && !enemy.t.camo && enemy.d < 205 &&
+-        (enemy.ready > .34 || abs(wrap(enemy.t.angle - enemy.a - PI)) > 1.86)) this.spacing *= .68;
++        (enemy.ready > .34 || abs(wrap(enemy.t.angle - enemy.a - PI)) > 1.86)) this.spacing *= .78;
+     let dest: Point = enemy?.t || me;
+     let itemScore = 0;
+     this.targetItem = false;
+@@ -371,12 +377,16 @@
+     if (combat && enemy && (enemy.los || enemy.d < 123)) {
+       this.goalWeight = clamp((enemy.d - this.spacing) / 65, -1.05, 1);
+     }
++    if (combat && enemy && !power && !strong && !late) {
++      if (!enemy.los) this.goalWeight=clamp(.24+(enemy.path-3)*.22,.14,1);
++      else this.goalWeight=clamp(this.goalWeight,-.36,.45);
++    }
+     if (!enemy) this.goalWeight = 0;
+     if (sq(this.homeX - me.x) + sq(this.homeY - me.y) > 33 * 33) {
+       this.homeTime = this.t;
+       this.homeX = me.x;
+       this.homeY = me.y;
+-    } else if (this.t > this.homeTime + 1.32 && this.goalWeight > .55 && this.nearest > 144) {
++    } else if (this.t > this.homeTime + 1.95 && this.goalWeight > .55 && this.nearest > 144) {
+       this.homeTime = this.t;
+       this.retreatUntil = this.t + .34;
+       this.escape = Math.sign((cx(start)-me.x)*cos(me.angle)+(cy(start)-me.y)*sin(me.angle)) || -1;
+@@ -567,13 +577,14 @@
+       this.fire=this.armed && !me.camo && this.nearest>60 && me.throttle>.4;
+       return;
+     }
+-    if (me.cooldown>.31 || (!me.ammo&&!me.powerShots&&t<69.8&&me.ammoProgress<.74)) return;
++    if (me.cooldown>.32 || (!me.ammo&&!me.powerShots&&t<69.8&&me.ammoProgress<.72)) return;
+     const beam=me.power==='laser'||me.power==='rail';
+     const scatter=me.power==='scatter';
+     const home=me.power==='homing';
+     const urgent=this.nearest<134;
+     const need = beam ? 48 : (me.camo?.left||0)>.4 ? 82 :
+-      (me.ammo<=2 && t<69 && !me.powerShots ? 43 : this.t<60 ? 26 : 20);
++      (me.ammo<=2 && t<69 && !me.powerShots ? (me.ammo===1?101:75) :
++       me.ammo<=4 && t<59 && !me.powerShots ? 53 : this.t<45 ? 34 : 24);
+     const prev=this.aim;
+     if (t>=this.nextScan || prev.until<t || urgent) {
+       let best=-1e6, aim=me.angle, score=0, range=0;
+@@ -613,9 +624,10 @@
+     const a=wrap(this.aim.angle-me.angle);
+     if (this.aim.score>need*.82) {
+       this.barrel=this.aim.angle;
+-      this.pressure=clamp(this.aim.score/45,.5,2.4) * (beam ? 2 : 1);
++      this.pressure=clamp(this.aim.score/55,.45,2) * (beam ? 2 : 1);
+       if (this.targetItem && !urgent) this.pressure*=.54;
+-      if (this.aim.range>340 && !beam) this.pressure*=.64;
++      if (this.aim.range>270 && !beam) this.pressure*=.58;
++      if (abs(a)>1.65 && !beam && !urgent) this.pressure*=.25;
+     }
+     if (!this.armed) return;
+     const delta=clamp(a,-.0325,.0325);
+@@ -626,9 +638,13 @@
+       rate=min(rate,l,r)<-60 ? -80 : max(rate,l,r)+min(22,(l+r)*.25);
+     }
+     if (home && rate>=0 && abs(a)<.3 && !me.camo) rate+=33;
+-    const fast=rate>91 || urgent && rate>70;
++    const fast=rate>120 || urgent && rate>88;
+     const matched=abs(a)<.043 || rate>this.aim.score*(this.nearest<140?.80:.68);
+     if (rate<need || !(matched||fast)) return;
++    if (!beam && !home && rate<108) {
++      const minRate=min(this.rate(angle,0,-.008),this.rate(angle,0,.008));
++      if (minRate<-8 || rate+.56*minRate<need*1.14) return;
++    }
+     if (beam && (this.incoming<17 || this.earliest<7) && !me.shield && !kitGuard(me)) return;
+     if (beam && (this.rate(angle,0,-.011)<0 || this.rate(angle,0,.011)<0)) return;
+     this.fire=true;
+@@ -652,9 +668,9 @@
+       let gap=sqrt(ax*ax+ay*ay)-4.7;
+       if (X>12) gap=min(gap,sqrt(sq(max(0,X-23.7))+sq(max(0,Y-1.7)))-4);
+       gap-=r;
+-      if (gap<.65) return 30000+500*(MAX-k)+min(22,-gap)*8;
+-      risk+=.029*sq(max(0,16-gap))+.004*sq(max(0,30-gap));
+-      if (gap<4) risk+=5*sq(4-gap);
++      if (gap<.94) return 30000+500*(MAX-k)+min(22,-gap)*8;
++      risk+=.041*sq(max(0,18-gap))+.009*sq(max(0,31-gap));
++      if (gap<5) risk+=10*sq(5-gap);
+     }
+     for (const q of this.beams) if (k===q.k) {
+       const dx=x-q.x,dy=y-q.y;
+@@ -696,13 +712,12 @@
+           tx+=m.nx*(pen+.002);
+           ty+=m.ny*(pen+.002);
+           if (pen>.12) {
+-            cost+=decay*(.54+pen*.65);
++            cost+=decay*(2.5+pen*4.8);
+             slow+=pen;
+           }
+         }
+       }
+-      for (const t of this.obs.tanks) {
+-        if (t.id===this.me.id || !t.alive || t.camo && t.team!==this.me.team) continue;
++      for (const t of this.obstacles) {
+         if (abs(t.x-tx)>73||abs(t.y-ty)>73) continue;
+         const px=t.x+t.vx*min(.17,k*STEP)-tx,py=t.y+t.vy*min(.17,k*STEP)-ty;
+         if (px*px+py*py<sq(38)) {
+@@ -713,7 +728,7 @@
+       if (this.danger || this.obs.mines.length) {
+         const r=this.risk(x,y,c,s,k);
+         if (r>10000) {danger=r;break;}
+-        cost+=r/(.85+.065*k);
++        cost+=r/(1+.075*k);
+       }
+     }
+     const k=begin+n, seconds=k*STEP;
+@@ -734,9 +749,9 @@
+     cost+=abs(drive-parent.drive)*1.25*decay;
+     if (drive===0 && this.goalWeight>.5) cost+=1.7*decay;
+     if (this.pressure>0 && !this.fire) {
+-      const aimCost=min(diff,1.6)*this.pressure;
+-      cost+=aimCost*33*decay;
+-      pose+=aimCost*14;
++      const aimCost=min(diff,1.9)*this.pressure;
++      cost+=aimCost*25*decay;
++      pose+=aimCost*9;
+     }
+     for (const q of this.foes) {
+       const ex=q.t.x-x,ey=q.t.y-y;
+@@ -745,34 +760,107 @@
+       const inFront=-(ex*q.c+ey*q.s);
+       const side=abs(ex*q.s-ey*q.c);
+       if (D>310) continue;
+-      const exposed=q.los || D<97 && q.path<=3;
+-      const nearby=exposed || q.path<=3;
+-      if (myGuard>seconds+.24 || this.me.camo && q.ready<.4) {
++      const exposed=q.los || D<114 && q.path<=3;
++      const nearby=exposed || q.path<=4;
++      if (!nearby) continue;
++      const protectedNow=myGuard>min(1.05,seconds)+.29 || !!this.me.camo;
++      const ownFront=abs(wrap(atan2(ey,ex)-a));
++      const lethal = q.ready<min(seconds,.42)+.24;
++      const them=guard(q.t)>.32 || kitGuard(q.t);
++      const survive=this.me.shield || kitGuard(this.me);
++      const focus=q.t.id===this.focus;
++      let p=0;
++      if (protectedNow) {
+         if (exposed) pose+=.4*D;
+-        continue;
+-      }
+-      if (!nearby) continue;
+-      let p=0;
+-      const lethal = q.ready<seconds+.25;
+-      const close=max(0,118-D);
+-      if (!this.me.shield && !kitGuard(this.me)) {
+-        p+=close*(lethal?.37:.12)*max(.15,(inFront/D+.5));
+-        if (lethal && inFront>5 && (exposed || D<77)) {
+-          const gun=max(0,1-side/(43+D*.14));
+-          p+=gun*max(0,(246-D)*.24);
+-          if (D<100 && side<29) p+=sq(100-D)*.035;
+-        }
+-        if (D<82 && (guard(q.t)>.3 || q.t.shield || kitGuard(q.t))) p+=120-D;
+-      }
+-      if (q.t.id===this.focus && exposed && !this.targetItem) {
+-        pose+=.67*max(0,this.spacing-D);
+-        if (this.pressure===0 && !this.fire && this.me.cooldown<.36)
+-          pose+=min(1.7,abs(wrap(atan2(ey,ex)-a)))*13;
+-      }
+-      cost+=p*decay*.88;
++      } else {
++        const facing=clamp(.65+inFront/max(5,D)*.6,.15,1);
++        const factor=(survive?.31:1)*(lethal?1:.54)*(exposed?1:.42);
++        const close=max(0,(them?220:161)-D);
++        p+=close*(.17+.28*facing)*factor;
++        if (inFront>5) {
++          const gun=max(0,1-side/(50+D*.19));
++          p+=factor*gun*max(0,(248-D)*.24);
++          if (D<110 && side<38) p+=sq(110-D)*.045*factor;
++        }
++        if (D<100 && them) p+=(150-D)*1.25;
++        if (D<146 && ownFront>1.3) p+=(146-D)*.26*facing;
++        if (this.fire && this.aim.range<70 && D<110) p*=.63;
++      }
++      if (focus && !this.targetItem && (exposed||q.path<=3)) {
++        const turn=min(2.7,ownFront);
++        if (!this.fire && !this.pressure) {
++          pose+=turn*(exposed?22:14);
++          p+=turn*(exposed?12:5);
++        }
++        if (exposed) {
++          pose+=.86*max(0,this.spacing-D);
++          if (D>this.spacing+40 && !this.fire) pose+=.18*(D-this.spacing);
++        }
++      }
++      cost+=p*decay;
++    }
++    // Reserve room on both sides of the hull. A lateral escape made by
++    // pivoting with one track jammed is less predictable than a free turn.
++    const walls=m.near[cell(x,y)];
++    if (walls) {
++      let space=0;
++      for(let j=0;j<walls.length;j++) {
++        const w=walls[j], dx=clamp(x,w.x1,w.x2)-x, dy=clamp(y,w.y1,w.y2)-y;
++        const d2=dx*dx+dy*dy;
++        if (d2<1600) space+=sq(40-sqrt(d2));
++      }
++      const wall=space*(this.danger?.042:.024);
++      cost+=wall*decay;
++      pose+=wall;
++    }
++    // Be aware of waves beyond the current branch before pruning the beam.
++    if (!danger && this.danger) {
++      let future=0;
++      for (let l=k+2;l<=min(MAX,k+14);l+=3) {
++        const z=this.hazards[l];
++        for (let i=0;i<z.n;i++) {
++          const d2=sq(z.x[i]-x)+sq(z.y[i]-y);
++          if (d2<sq(47)) future+=sq(47-sqrt(d2))/(l-k+1);
++        }
++      }
++      pose+=future*.17;
+     }
+     const value=cost+danger+pose;
+     return {x,y,angle:a,cost,value,steer,drive,slow,danger,first:first?id:parent.first};
++  }
++
++  private safeLaunch(turn: number, drive: number) {
++    const me=this.me, m=this.m;
++    const a=me.angle+.0325*turn, c=cos(a), s=sin(a);
++    const x=me.x+c*drive*.9, y=me.y+s*drive*.9;
++    if (m.overlap(x,y,c,s)>.03 || m.ray(x,y,c,s,28.4)<28.4) return false;
++    const scatter=me.power==='scatter';
++    const mx=x+c*27.75, my=y+s*27.75;
++    const lo=scatter?-1:0, hi=scatter?min(1,me.ammo-2):0;
++    for (let i=lo; i<=hi; i++) {
++      for (let j=-1;j<=1;j++) {
++        const angle=a+.17*i+j*.012;
++        let u=cos(angle),v=sin(angle),sx=mx,sy=my;
++        let run=0;
++        for (let h=0;h<5 && run<240;h++) {
++          const len=m.ray(sx,sy,u,v,260-run);
++          if (h>0) {
++            const z=clamp((x-sx)*u+(y-sy)*v,0,len);
++            const d2=sq(x-sx-z*u)+sq(y-sy-z*v);
++            if (d2<sq(30) && run+z<95) return false;
++            if (d2<sq(34) && run+z<165 && this.aim.range>68) return false;
++          }
++          if (this.friends.length) for (const t of this.friends) {
++            const z=clamp((t.x-sx)*u+(t.y-sy)*v,0,len);
++            if (run+z<155 && sq(t.x-sx-z*u)+sq(t.y-sy-z*v)<sq(30)) return false;
++          }
++          sx+=u*len+.02*m.nx; sy+=v*len+.02*m.ny;
++          const dot=2*(m.nx*u+m.ny*v);
++          u-=dot*m.nx;v-=dot*m.ny;run+=len;
++        }
++      }
++    }
++    return true;
+   }
+ 
+   private search() {
+@@ -780,8 +868,8 @@
+     const root: Way={x:me.x,y:me.y,angle:me.angle,drive:this.lastDrive,steer:this.lastSteer,
+       first:0,value:0,cost:0,slow:0,danger:0};
+     const near=this.danger===2, combat=this.nearest<200;
+-    const layers=near ? 10 : this.danger ? 7 : combat ? 4 : 3;
+-    const width=near ? 11 : this.danger ? 7 : 4;
++    const layers=near ? 10 : this.danger ? 8 : combat ? 5 : 3;
++    const width=near ? 16 : this.danger ? 10 : 4;
+     const n=near ? 4 : 5;
+     let beam=[root], choices: Way[]=[];
+     let best=root;
+@@ -814,7 +902,7 @@
+         if (c.danger) break;
+         let distinct=true;
+         for (const w of beam) {
+-          if (sq(c.x-w.x)+sq(c.y-w.y)+sq(17*(c.angle-w.angle))<sq(near?9:12)) {distinct=false;break;}
++          if (sq(c.x-w.x)+sq(c.y-w.y)+sq(13*(c.angle-w.angle))<sq(near?12:15)) {distinct=false;break;}
+         }
+         if (distinct) beam.push(c);
+         if (beam.length>=width) break;
+@@ -825,7 +913,7 @@
+ 
+   override decide(ctx: PlayerContext): Decision {
+     const start=performance.now();
+-    this.stop=start+3.1;
++    this.stop=start+3.25;
+     const o=ctx.observe(), me=o.self;
+     this.obs=o; this.me=me; this.t=o.match.elapsed;
+     if (!this.m) {
+@@ -842,9 +930,13 @@
+       !!kit && (this.incoming<=5 || this.nearest<89 || (kit==='magnet' && this.incoming<14) ||
+          this.beams.length>0 && kit==='aegis' || this.earliest<7 && this.density>3);
+     const move=this.search();
++    if (this.fire && !this.frag && me.power!=='mine' && me.power!=='rail' &&
++        guard(me)<.8 && !this.safeLaunch(this.desired,move.drive)) {
++      this.fire=false; this.nextScan=0;
++    }
+     this.lastDrive=move.drive;
+     this.lastSteer=move.steer;
+-    let ticks=this.nearest<106 || this.incoming<8 ? 4 : this.nearest<220||this.danger===2 ? 7 : 12;
++    let ticks=this.nearest<110 || this.incoming<8 ? 3 : this.nearest<220||this.danger===2 ? 6 : 12;
+     if (!this.fire && this.pressure>0 && me.cooldown<.1) {
+       ticks=min(ticks,max(2,Math.ceil(abs(wrap(this.barrel-me.angle))/.0325)));
+     }

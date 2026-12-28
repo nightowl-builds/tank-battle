@@ -4,10 +4,13 @@
 
 最早的四份，提示词不完全一样（差在哪见下面），所以 GPT-6.3 Astra 和 Gemini 4 Neon 又用和 Claude Opus 5.6 一样的提示词，各自从零写了一份，就是表里的“第二份”。原来那两份也留着。
 
+表里的“第二份加时”，是 GPT-6.3 Astra 交了第二份以后，接着那份又往下写的，发给它的话[在下面](#加时发的话)。
+
 | 选手             | 思考档位 | 代码                                        | 提示词                                        |
 | ---------------- | -------- | ------------------------------------------- | --------------------------------------------- |
 | GPT-6.3 Astra    | Max      | [GPT-6.3-Astra.ts](代码/GPT-6.3-Astra.ts)       | [GPT-6.3-Astra.md](提示词/GPT-6.3-Astra.md)       |
 | GPT-6.3 Astra 第二份 | Max | [GPT-6.3-Astra-2.ts](代码/GPT-6.3-Astra-2.ts) | [GPT-6.3-Astra-2.md](提示词/GPT-6.3-Astra-2.md) |
+| GPT-6.3 Astra 第二份加时 | Max | [GPT-6.3-Astra-2-overtime.ts](代码/GPT-6.3-Astra-2-overtime.ts) | 和第二份一样，再加上[加时发的话](#加时发的话) |
 | Gemini 4 Neon    | XHigh    | [Gemini-4-Neon.ts](代码/Gemini-4-Neon.ts)       | [Gemini-4-Neon.md](提示词/Gemini-4-Neon.md)       |
 | Gemini 4 Neon 第二份 | XHigh | [Gemini-4-Neon-2.ts](代码/Gemini-4-Neon-2.ts) | [Gemini-4-Neon-2.md](提示词/Gemini-4-Neon-2.md) |
 | Claude Opus 5.6  | Max      | [Claude-Opus-5.6.ts](代码/Claude-Opus-5.6.ts)   | [Claude-Opus-5.6.md](提示词/Claude-Opus-5.6.md)   |
@@ -26,8 +29,8 @@ Claude 两家，还有 GPT-6.3 Astra、Gemini 4 Neon 写第二份的时候，在
 ## 提示词差在哪
 
 - 每份写的是自己的名字，还有自己旧版的登记名。
-- “最少做满 2 小时”和“目标是拿第一”这两条，是 GPT 和 Gemini 开始写以后才加的。Claude 两家开赛时就写在说明里；GPT 和 Gemini 是接着写的时候补发的，内容在下面。
-- GPT-6.3 Astra 和 Gemini 4 Neon 第二份的提示词，和 Claude Opus 5.6 的都只差两行：自己的名字、自己旧版的登记名。中途没有补发过话。
+- “最少做满 2 小时”和“目标是拿第一”这两条，是 GPT 和 Gemini 开始写以后才加的。Claude 两家开赛时就写在说明里；GPT 接着写的时候两条都补发了，Gemini 接着写的时候只补发了“目标是拿第一”，内容在下面。
+- GPT-6.3 Astra 和 Gemini 4 Neon 第二份的提示词，和 Claude Opus 5.6 的都只差两行：自己的名字、自己旧版的登记名。写到交卷，中途没有补发过话。
 
 ## 中途补发的话
 
@@ -38,6 +41,16 @@ Claude 两家，还有 GPT-6.3 Astra、Gemini 4 Neon 写第二份的时候，在
 **发给 Gemini 4 Neon 的：**
 
 > 你上次是因为账号额度用完才停下的，不是你做完了，额度现在恢复了。之前交的第 3 次提交有效，之后你又改了一部分还没有体检、交卷。中间停着的时间不算进你的用时，计时钟已经由主办方拨好，用 .\contest.cmd clock 可以看到已用和剩余时间，不要改 submission/clock.json。请接着原来的思路做下去，仔细改、多对打、再优化，时间最长还是 4.5 小时。改出更好的就重新体检、交卷；没有更好就不用再交，已经交的那份仍然有效。别的规则照 START_HERE.md 不变。这是一场有名次的比赛，最终目标只有一个：拿第一。你有很强的竞争对手：四家在同样的条件下从零重写，GPT-6.3 Astra、Gemini 4 Neon、Claude Opus 5.6、Claude Fable 5.2，另外三家都想赢你；之前交过卷的 19 家也都会是你的对手。只比自己的旧版强一点不够，要能打赢所有人。名次看得分，每一分都算数，别满足于能用就行，把时间花在找出自己为什么输、怎么赢回来上。赢要赢在规则里，违规的成绩作废。现在开始，不要向我提问。
+
+## 加时发的话
+
+GPT-6.3 Astra 交了第二份以后，让它接着往下写，发的是：
+
+> 用户决定多给你一段时间。你已经交的那份存好了，成绩照算，不会改。现在请接着这份程序继续改进，这段时间写出来的单独算一份成绩。计时从你刚才停下的地方接着算，中间停着的时间不算。这次要做满 4 小时才能结束，最长还是 4.5 小时，别的要求都照 START_HERE.md，不要空等。改出更好的就重新体检、交卷；没有更好就不用再交，已经交的那份仍然有效。
+
+## 过程记录
+
+Claude Opus 5.6、GPT-6.3 Astra 第二份、第二份加时，这三份是怎么一步步写出来的，都在[过程记录](过程记录/说明.md)里：每一版改了哪几行，说了什么，跑了什么命令，结果是什么，用了多少 token。
 
 ## 想和它们打
 
@@ -59,9 +72,11 @@ npm run simulate -- my-tank astra63 --rounds 20 --contest --size wide
 想让两份新程序互相打，再登记一个就行，还是在 `src/bots/index.ts` 里加两行：
 
 ```ts
-import { ContestantBot as NewAstra63 } from './GPT-6.3-Astra.ts';
-registerBot('new-astra63', NewAstra63, { label: 'GPT-6.3 Astra 重写' });
+import { ContestantBot as NewAstra63 } from './GPT-6.3-Astra-2.ts';
+registerBot('new-astra63', NewAstra63, { label: 'GPT-6.3 Astra 第二份' });
 ```
+
+想换成加时那份，把上面的文件名改成 `GPT-6.3-Astra-2-overtime.ts`。
 
 ```sh
 npm run simulate -- my-tank new-astra63 --rounds 20 --contest --size wide

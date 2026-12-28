@@ -1,0 +1,47 @@
+--- 第11版
++++ 第12版
+@@ -1181,7 +1181,7 @@
+     for (const t of o.tanks)
+       if (t.alive && t.charging && t.id !== me.id)
+         this.beams.push({ step: Math.max(1, Math.ceil(t.charging.left / SDT)), path: t.charging.path as { x: number; y: number }[], radius: t.charging.radius ?? 2.7, from: 0 });
+-    this.loadFoes(o, myCell);
++    this.loadFoes(o, begun);
+     this.selectBullets(me.x, me.y, me.id, me.magnet ?? 0);
+     this.loadThreats(o);
+     this.pickGoal(o, myCell);
+@@ -2005,7 +2005,7 @@
+     NB++;
+   }
+ 
+-  private loadFoes(o: BotContext, myCell: number): void {
++  private loadFoes(o: BotContext, begun: number): void {
+     const me = o.self;
+     this.foes = [];
+     for (const t of o.tanks) {
+@@ -2038,17 +2038,20 @@
+       });
+     }
+     const rivals = this.foes.filter((f) => !f.friend).length;
+-    for (let e = 0; e < this.foes.length; e++) {
++    const beam = me.power === 'laser' || me.power === 'rail';
++    // 从近到远推演：最近的推满，排在后面的、离得远的少推几条，机器慢时更少
++    const order = this.foes.map((_, e) => e).sort((a, b) => Math.hypot(this.foes[a].x - me.x, this.foes[a].y - me.y) - Math.hypot(this.foes[b].x - me.x, this.foes[b].y - me.y));
++    for (let rank = 0; rank < order.length; rank++) {
++      const e = order[rank];
+       const f = this.foes[e];
+       f.worth = f.friend ? -1.6 : 1 + 0.6 / Math.max(1, rivals);
+       if (f.shield) f.worth *= 0.35;
+       if (f.camo) f.worth *= 0.15;
+-      // 远的打不着，少推几条；太远就不推。
+       const d = Math.hypot(f.x - me.x, f.y - me.y);
+-      const beam = me.power === 'laser' || me.power === 'rail';
+-      this.rollFoe(e, f, d < 300 ? M : d < 420 ? 22 : beam ? 8 : 0);
+-    }
+-    void myCell;
++      let limit = d < 300 ? (rank === 0 ? M : rank === 1 ? 36 : 24) : d < 420 ? 20 : beam ? 8 : 0;
++      if (rank > 0 && performance.now() - begun > 1.7) limit = Math.min(limit, 14);
++      this.rollFoe(e, f, limit);
++    }
+   }
+ 
+   private rollFoe(e: number, f: Foe, limit: number): void {

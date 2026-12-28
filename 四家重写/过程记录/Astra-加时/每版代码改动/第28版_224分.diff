@@ -1,0 +1,125 @@
+--- 第27版
++++ 第28版
+@@ -351,6 +351,7 @@
+   private nearest = 9999;
+   private targetItem = false;
+   private desired = 0;
++  private finishing=false;
+   private pressure = 0;
+   private rescue = false;
+   private aim: Aim = {angle: 0, score: 0, range: 0, until: -1};
+@@ -403,6 +404,8 @@
+     this.friends.length = 0;
+     this.nearest = 2000;
+     this.obstacles.length=0; this.exposure=0;
++    this.finishing=false;
++    const solo=!this.obs.tanks.some(t=>t.id!==me.id && t.team===me.team && t.alive);
+     for (const t of this.obs.tanks) {
+       if (!t.alive || t.id === me.id) continue;
+       if (dist(t,me)<235 && (!t.camo||t.team===me.team)) this.obstacles.push(t);
+@@ -422,7 +425,7 @@
+       if (los && D<300) this.exposure++;
+       const v = t.camo ? 0 : 1;
+       let pinned=0;
+-      if (!t.camo && D<470 && this.obs.enemies.length>1 && this.obs.tanks.length>4) {
++      if (!t.camo && D<470 && this.obs.enemies.length>1 && solo) {
+         for(const b of this.obs.bullets) {
+           if((b.owner===t.id&&!b.bounces) || b.held!==undefined) continue;
+           const dx=t.x-b.x,dy=t.y-b.y;
+@@ -454,7 +457,9 @@
+       const t = q.t;
+       if (q.path < 5) group++;
+       const allyDist=support?support[at(t)]:0;
+-      const s = q.path * 39 + q.d * .34 - (q.los ? 103 : 0) +
++      // 优先处理已经被其他炮弹挤到墙角、且炮口不朝向自己的敌车。
++      const diverted=q.pinned>1.1 && (q.ready>.21 || abs(wrap(t.angle-q.a-PI))>1.24);
++      const s = q.path * 39 + q.d * .34 - (q.los ? 103 : 0) - (diverted?58:0) +
+         (support ? min(9,allyDist)*19 - (allyDist<4?65:0) : 0) +
+         (guard(t) > .5 || kitGuard(t) ? 250 : 0) + (t.shield ? 65 : 0) +
+         (t.camo ? 173 : 0) - (this.focus === t.id ? 63 : 0) - 48 * q.ready - 17*q.pinned;
+@@ -497,7 +502,16 @@
+     // 队友没到或敌人迎面追击时，找有侧向出口的墙角，一边撤一边反弹射击。
+     const chase=enemy && this.moving>43 && abs(wrap(enemy.a+PI-enemy.t.angle))<1.38;
+     this.covered=false;
+-    const seekCover=!strong && enemy && !this.targetItem && !this.help && !late &&
++    if(enemy && !this.targetItem && !bad && !strong && !buddy && this.foes.length>1 &&
++        !enemy.t.camo && enemy.path<6 && enemy.d<282 && this.exposure<=1 && me.ammo>=2) {
++      const distracted=abs(wrap(enemy.t.angle-enemy.a-PI))>1.22 || enemy.ready>.3;
++      const ready=me.cooldown<.23 && abs(wrap(enemy.a-me.angle))<1.38;
++      const isolated=!this.foes.some(q=>q!==enemy && !q.t.camo &&
++          (q.los && q.d<243 || q.d<146 && q.path<=3 || q.path<=4 && guard(q.t)>.5));
++      this.finishing=isolated && (distracted && enemy.pinned>1 && ready ||
++        enemy.pinned>=3.7 && enemy.d>167 || late && ready && distracted);
++    }
++    const seekCover=!this.finishing && !strong && enemy && !this.targetItem && !this.help && !late &&
+       !enemy.t.camo && (enemy.ready<.41 || enemy.t.ammo>=2) && (
+       enemy.path<5 || enemy.los && enemy.d<312 || chase && enemy.path<=6);
+     if(seekCover && enemy && (enemy.d>78 || bad) &&
+@@ -531,7 +545,7 @@
+         dest={x:cx(this.coverCell),y:cy(this.coverCell)};
+       }
+     } else this.coverTill=0;
+-    if (!this.covered && !this.targetItem && enemy && enemy.path <= 5 && (bad && !strong || me.power === 'mine' ||
++    if (!this.finishing && !this.covered && !this.targetItem && enemy && enemy.path <= 5 && (bad && !strong || me.power === 'mine' ||
+         !this.help && group>1 && !strong && this.friends.length===1 && buddy && ds[at(buddy)]>4 ||
+         group > 1 && !strong && this.foes.length > 1 && this.friends.length === 0)) {
+       let top = -999;
+@@ -624,6 +638,11 @@
+         } else this.goalWeight=clamp(.34+(enemy.path-3)*.22,.28,1.15);
+       }
+     }
++    if (this.finishing) {
++      this.goalWeight=1.6;
++      this.spacing=112;
++      this.turnWeight=.78;
++    }
+     if (this.foes.length>1 && this.help && combat && !this.assault) this.goalWeight*=1.19;
+     if (this.foes.length===1 && this.help && !this.assault && !this.targetItem) {
+       this.goalWeight*=1.25;
+@@ -867,7 +886,7 @@
+           if (total>360) value*=1- .00076*(total-360);
+           if (h>0 && length<23) value*=.73;
+         }
+-        value*=coeff*(1+.048*q.pinned);
++        value*=coeff*(1+(.05+(this.finishing?.047:0))*q.pinned);
+         if (value>top) {top=value; bestDist=total;}
+         cross+=min(26,value)*.15;
+       }
+@@ -1033,7 +1052,8 @@
+       this.nextScan=t+(urgent ? 0.03:this.nearest>380 ? 0.16:.083);
+     }
+     const a=wrap(this.aim.angle-me.angle);
+-    const backwards=this.active && this.exposure>0 && !beam && !home && abs(wrap(this.aim.angle-this.face))>1.3;
++    const backwards=this.active && this.exposure>0 && !beam && !home && abs(wrap(this.aim.angle-this.face))>1.3 &&
++      (this.foes.length===1 || this.aim.score<77 || this.nearest<112);
+     if (this.aim.score>need*.8 && !backwards) {
+       this.barrel=this.aim.angle;
+       this.pressure=clamp(this.aim.score/55,.45,2) * (beam ? 2 : 1);
+@@ -1054,7 +1074,8 @@
+     const fast=rate>120 || urgent && rate>88;
+     const matched=abs(a)<.043 || rate>this.aim.score*(this.nearest<140 ? 0.80:.68);
+     if (rate<need || !(matched||fast)) return;
+-    if (this.active && this.exposure>0 && !beam && !home && abs(wrap(angle-this.face))>1.32 && rate<100) return;
++    if (this.active && this.exposure>0 && !beam && !home && abs(wrap(angle-this.face))>1.32 &&
++        rate<(this.foes.length>1 && this.nearest>112?77:100)) return;
+     if (q && q.d<90 && abs(wrap(angle-q.a))>.12 && !beam && !home && !scatter) return;
+     if (this.targetItem && rate<83 && this.nearest>165 && !beam && !home) return;
+     if (!beam && !home && rate<82 && this.aim.range>340 && me.ammo<6 && t<55) return;
+@@ -1308,7 +1329,7 @@
+         }
+         const facing=clamp(.65+inFront/max(5,D)*.6,.15,1);
+         const factor=(survive ? 0.29:1)*(lethal?1:.36)*(exposed?1:.44)*(this.assault>0 ? 0.5:1);
+-        const close=max(0,(them?218:158)-D);
++        const close=max(0,(them?218:this.finishing&&focus?130:158)-D);
+         p+=close*(.11+.18*facing)*factor;
+         if (inFront>5) {
+           const gun=max(0,1-side/(50+D*.19));
+@@ -1562,7 +1583,7 @@
+ 
+   override decide(ctx: PlayerContext): Decision {
+     const start=performance.now();
+-    this.stop=start+2.34;
++    this.stop=start+2.24;
+     const o=ctx.observe(), me=o.self;
+     this.obs=o; this.me=me; this.t=o.match.elapsed;
+     if (!this.m) {

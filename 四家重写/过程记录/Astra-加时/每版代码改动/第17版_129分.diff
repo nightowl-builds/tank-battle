@@ -1,0 +1,109 @@
+--- 第16版
++++ 第17版
+@@ -973,7 +973,18 @@
+ 
+   // Risk against the hull and the gun in local coordinates. Hard hits dominate
+   // tactical preferences. Clearance still matters on two otherwise safe paths.
+-  private risk(x: number, y: number, c: number, s: number, k: number, vx:number, vy:number) {
++  private shellGap(x:number,y:number) {
++    // 履带内侧和炮管两旁的空隙有时是仅剩的生路。
++    const Y=abs(y);
++    let g=sqrt(sq(max(0,abs(x+.5)-13.5))+sq(max(0,Y-12,9-Y)))-4.7;
++    if(Y<9) {
++      g=min(g,sqrt(sq(max(0,abs(x)-10))+sq(max(0,Y-6)))-5.7);
++    }
++    if(x>9) g=min(g,sqrt(sq(max(0,x-23.7))+sq(max(0,Y-1.7)))-4);
++    return g;
++  }
++
++  private risk(x: number, y: number, c: number, s: number, k: number, vx:number, vy:number, turn:number) {
+     const z=this.hazards[k];
+     let risk=0;
+     for (let i=0;i<z.n;i++) {
+@@ -981,18 +992,27 @@
+       const r=z.r[i];
+       const d2=px*px+py*py;
+       if (d2>sq(51+r)) continue;
+-      if (d2<sq(37) && k<19) {
+-        const du=z.dx[i]-vx,dv=z.dy[i]-vy;
+-        const t=clamp((px*du+py*dv)/(du*du+dv*dv+.001),0,1);
+-        px-=du*t; py-=dv*t;
+-      }
+-      const X=px*c+py*s,Y=abs(py*c-px*s);
+-      const ax=max(0,abs(X+.5)-13.5);
+-      const ay=max(0,Y-12);
+-      let gap=sqrt(ax*ax+ay*ay)-4.7;
+-      if (X>12) gap=min(gap,sqrt(sq(max(0,X-23.7))+sq(max(0,Y-1.7)))-4);
++      let gap=80;
++      const du=z.dx[i]-vx,dv=z.dy[i]-vy;
++      if (k<=5 && d2<sq(35)) {
++        // 坦克在每帧先转向行驶，再判定飞掠车身的炮弹。
++        for(let l=0;l<=3;l++){
++          const back=l*.25, da=turn*back;
++          const C=c*(1-.5*da*da)+s*da,S=s*(1-.5*da*da)-c*da;
++          const bx=px-du*back,by=py-dv*back;
++          const X=bx*C+by*S,Y=by*C-bx*S;
++          gap=min(gap,this.shellGap(X,Y),
++            this.shellGap(X-.25*(z.dx[i]*C+z.dy[i]*S),Y-.25*(z.dy[i]*C-z.dx[i]*S)));
++        }
++      } else {
++        if (d2<sq(37) && k<22) {
++          const t=clamp((px*du+py*dv)/(du*du+dv*dv+.001),0,1);
++          px-=du*t; py-=dv*t;
++        }
++        gap=this.shellGap(px*c+py*s,py*c-px*s);
++      }
+       gap-=r;
+-      if (gap<.7) return 50000+2000*(MAX-k)+min(22,-gap)*12;
++      if (gap<(k<3 ? 0.12:k<7 ? 0.38:.66)) return 50000+2000*(MAX-k)+min(22,-gap)*25;
+       risk+=.079*sq(max(0,14-gap))+.009*sq(max(0,30-gap));
+       if (gap<5) risk+=(k<8?10:4)*sq(5-gap);
+       if (gap<1.6) risk+=155;
+@@ -1051,6 +1071,7 @@
+       const hold=k*STEP<locked;
+       const d=hold ? 0 : k===1 && this.fire && !this.frag && this.me.power!=='mine'
+         ? .75*delta+.0325*this.desired : delta;
++      const oldAngle=a;
+       const u=cos(a+d*.625),v=sin(a+d*.625);
+       a+=d;
+       let c=cos(a),s=sin(a);
+@@ -1101,7 +1122,7 @@
+         }
+       }
+       if (this.danger || this.obs.mines.length) {
+-        const r=this.risk(x,y,c,s,k,vx,vy);
++        const r=this.risk(x,y,c,s,k,vx,vy,a-oldAngle);
+         if (r>10000) {danger=r;break;}
+         cost+=r/(1+.075*k);
+       }
+@@ -1316,11 +1337,13 @@
+     const beam=this.keep, choices=this.picks;
+     beam.length=0;beam.push(root);
+     let best=root;
++    let still:Way|undefined=near?root:undefined;
+     for (let h=0;h<layers;h++) {
+       const n=near ? (h===0 ? 2 : h<4 ? 4 : 6) : 5;
+       const list=this.work;
+       list.length=0;
+       this.out=h===0 ? choices : this.paths[h&1];
++      let waiting:Way|undefined;
+       for (let p=0;p<beam.length;p++) {
+         const b=beam[p];
+         const diff=wrap(atan2(this.gy-b.y,this.gx-b.x)-b.angle);
+@@ -1334,6 +1357,7 @@
+           if (j%3===2 && h>0 && !near && abs(steer)>.9) continue;
+           if (me.charging) steer=0;
+           const child=this.advance(b,steer,drive,start,n,list.length);
++          if (b===still && !steer && !drive && !child.danger) waiting=child;
+           list.push(child);
+           if (me.charging && (start+n)*STEP<me.charging.left) break;
+         }
+@@ -1358,6 +1382,8 @@
+         if (beam.length>=width) break;
+       }
+       }
++      still=waiting;
++      if (still && h<7 && !beam.includes(still)) beam.push(still);
+     }
+     return choices[best.first] || root;
+   }
