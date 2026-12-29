@@ -52,6 +52,35 @@ GPT-6.3 Astra 交了第二份以后，让它接着往下写，发的是：
 
 Claude Opus 5.6、GPT-6.3 Astra 第二份、第二份加时，这三份是怎么一步步写出来的，都在[过程记录](过程记录/说明.md)里：每一版改了哪几行，说了什么，跑了什么命令，结果是什么，用了多少 token。
 
+## 练习材料和工具
+
+[比赛材料](比赛材料/)里是当时发给各家的练习材料和工具，之前漏放了，现在补上。都是原文件，没有改过：
+
+- `材料/`：28 局正式混战的录像（文件太大，分成两个压缩包），还有这些对局的文字复盘和打法习惯统计。
+- `contest.cmd`、`scripts/contest.mjs`、`scripts/review.ts`：计时、对练、体检、复盘、交卷用的命令。
+- `docs/`：程序接口和打法思路两份说明。
+- `src/bots/contestant.ts`：开赛时的空白程序，各家从这里写起。
+- `contest-config.json`：这是发给 Claude Opus 5.6 的那份。别家的只差三行：两行名字、一行登记名。
+
+提示词里说的 `src/opponents/`（19 家陪练），就是这个仓库里的 `src/entrants/`，内容一样。
+
+想照着原样练：
+
+1. 把“比赛材料”里的东西全部复制到仓库最外面一层，再把 `材料` 里的两个压缩包解压到 `材料/正式混战/`。
+2. 在 `src/bots/index.ts` 最后加两行：
+
+```ts
+import { ContestantBot } from './contestant.ts';
+registerBot('contestant', ContestantBot, { label: '你的程序' });
+```
+
+3. 提示词里的 `.\contest.cmd` 都换成 `node scripts/contest.mjs`，比如：
+
+```sh
+node scripts/contest.mjs test ffa opus56 astra63 10
+node scripts/contest.mjs habits 材料/正式混战
+```
+
 ## 想和它们打
 
 1. 把“代码”文件夹里的 `.ts` 复制到 `src/bots/`。

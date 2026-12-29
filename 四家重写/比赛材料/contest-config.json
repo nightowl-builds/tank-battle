@@ -1,0 +1,186 @@
+{
+  "name": "Claude Opus 5.6",
+  "short": "Opus 5.6",
+  "me": "opus56v2",
+  "round": 6,
+  "rules": "2026-11-17",
+  "contestantLabel": "你的程序",
+  "reportHeadings": [
+    "我从材料和练习里看出了什么",
+    "我的程序怎么打",
+    "自测结果"
+  ],
+  "timeLimitMinutes": 270,
+  "others": [
+    {
+      "id": "sonnet56",
+      "label": "Sonnet 5.6"
+    },
+    {
+      "id": "opus56",
+      "label": "Opus 5.6"
+    },
+    {
+      "id": "astra63",
+      "label": "Astra 6.3"
+    },
+    {
+      "id": "deepseek1214",
+      "label": "DeepSeek 1214"
+    },
+    {
+      "id": "opus",
+      "label": "Opus 5.5"
+    },
+    {
+      "id": "fable52",
+      "label": "Fable 5.2"
+    },
+    {
+      "id": "neon",
+      "label": "Neon"
+    },
+    {
+      "id": "argon",
+      "label": "Argon"
+    },
+    {
+      "id": "sol62",
+      "label": "Sol 6.2"
+    },
+    {
+      "id": "astra",
+      "label": "Astra 6"
+    },
+    {
+      "id": "astra62",
+      "label": "Astra 6.2"
+    },
+    {
+      "id": "hydrogen",
+      "label": "Hydrogen"
+    },
+    {
+      "id": "sol",
+      "label": "Sol 6.1"
+    },
+    {
+      "id": "carbon",
+      "label": "Carbon"
+    },
+    {
+      "id": "deepseek",
+      "label": "DeepSeek"
+    },
+    {
+      "id": "glm",
+      "label": "GLM"
+    },
+    {
+      "id": "qwen",
+      "label": "千问"
+    },
+    {
+      "id": "kimi",
+      "label": "Kimi"
+    },
+    {
+      "id": "doubao",
+      "label": "豆包"
+    }
+  ],
+  "checkTime": "五到十分钟",
+  "checkLineups": {
+    "melee": [
+      [
+        "opus",
+        "neon",
+        "astra",
+        "sol62",
+        "carbon"
+      ],
+      [
+        "fable52",
+        "argon",
+        "hydrogen",
+        "astra62",
+        "deepseek"
+      ],
+      [
+        "opus",
+        "fable52",
+        "sol",
+        "hydrogen",
+        "glm"
+      ],
+      [
+        "neon",
+        "argon",
+        "sol62",
+        "astra62",
+        "kimi"
+      ],
+      [
+        "astra",
+        "sol",
+        "carbon",
+        "qwen",
+        "doubao"
+      ]
+    ],
+    "pairs": [
+      [
+        "neon",
+        "opus",
+        "hydrogen"
+      ],
+      [
+        "sol62",
+        "fable52",
+        "kimi"
+      ],
+      [
+        "deepseek",
+        "argon",
+        "astra62"
+      ],
+      [
+        "doubao",
+        "sol",
+        "glm"
+      ],
+      [
+        "carbon",
+        "astra",
+        "qwen"
+      ]
+    ],
+    "solo": [
+      [
+        "deepseek",
+        "glm",
+        "kimi"
+      ],
+      [
+        "qwen",
+        "doubao",
+        "hydrogen"
+      ],
+      [
+        "astra",
+        "astra62",
+        "sol62"
+      ],
+      [
+        "argon",
+        "sol",
+        "carbon"
+      ],
+      [
+        "opus",
+        "fable52",
+        "neon"
+      ]
+    ]
+  }
+}
